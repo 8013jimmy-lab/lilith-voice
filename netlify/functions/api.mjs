@@ -66,13 +66,13 @@ async function getPersona() {
   return (await store().get("persona", { type: "json" }))?.text || DEFAULT_PERSONA;
 }
 
-async function gemini(systemText, contents, maxTokens = 800) {
+async function gemini(systemText, contents, maxTokens = 800, opts = {}) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("還沒設定 GEMINI_API_KEY");
-  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  // Netlify 函式約 10 秒就會被切斷（捷徑會收到錯誤頁），所以最多只等 GEMINI_TIMEOUT 毫秒
-  const signal = AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT || 8000));
-  const call = (thinking) =>
+  const model = opts.model || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  // Netlify 函式約 10 秒就會被切斷（捷徑會收到錯誤頁），所以有時間上限
+  const signal = AbortSignal.timeout(opts.timeout || Number(process.env.GEMINI_TIMEOUT || 8000));
+  const call = (level) =>
     fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       signal,
       method: "POST",
@@ -80,12 +80,13 @@ async function gemini(systemText, contents, maxTokens = 800) {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemText }] },
         contents,
-        generationConfig: { maxOutputTokens: maxTokens, ...(thinking ? { thinkingConfig: { thinkingLevel: "minimal" } } : {}) },
+        generationConfig: { maxOutputTokens: maxTokens, ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}) },
       }),
     });
-  // 聊天不需要深度思考：先要求最少思考（比較快），模型不支援這個參數就改用預設
-  let r = await call(true);
-  if (r.status === 400) r = await call(false);
+  // 聊天不需要深度思考：先要求最少思考，不支援就改「低」，都不支援才用預設（預設會想很久）
+  let r = await call("minimal");
+  if (r.status === 400) r = await call("low");
+  if (r.status === 400) r = await call(null);
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error("Gemini 錯誤：" + (d.error?.message || r.status));
   const reply = (d.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
@@ -115,13 +116,26 @@ async function chat(text) {
   await store().setJSON("chat", history.slice(-200)); // 先存使用者的話，方便確認請求有送到
   const contents = history.slice(-12).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
   const rule = `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。`;
+  const system = (await getPersona()) + rule;
+  const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
+  const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
   let reply;
   try {
-    reply = shorten(await gemini((await getPersona()) + rule, contents, 150));
+    // 主模型最多等 5.5 秒；太慢就換快的備用模型再等 3 秒，兩個都慢才回「恍神」
+    reply = await gemini(system, contents, 400, { model: main, timeout: main === backup ? 8000 : 5500 });
   } catch (e) {
-    if (e.name !== "TimeoutError" && e.name !== "AbortError") throw e;
-    reply = "嗯……我剛剛恍神了。你再說一次？"; // 想太久時先回一句，避免捷徑出錯
+    if (!isTimeout(e) || main === backup) {
+      if (!isTimeout(e)) throw e;
+    } else {
+      try {
+        reply = await gemini(system, contents, 400, { model: backup, timeout: 3000 });
+      } catch (e2) {
+        if (!isTimeout(e2)) throw e2;
+      }
+    }
   }
+  reply = reply ? shorten(reply) : "嗯……我剛剛恍神了。你再說一次？";
   const msg = { role: "lilith", text: reply, at: new Date().toISOString() };
   history.push(msg);
   await store().setJSON("chat", history.slice(-200));
