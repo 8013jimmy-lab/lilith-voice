@@ -47,15 +47,20 @@ async function chat(text) {
   history.push({ role: "user", text, at: new Date().toISOString() });
   const contents = history.slice(-30).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
   const model = process.env.GEMINI_MODEL || "gemini-flash-latest";
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: await getPersona() }] },
-      contents,
-      generationConfig: { maxOutputTokens: 400 },
-    }),
-  });
+  const persona = await getPersona();
+  const call = (thinking) =>
+    fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: persona }] },
+        contents,
+        generationConfig: { maxOutputTokens: 800, ...(thinking ? { thinkingConfig: { thinkingLevel: "minimal" } } : {}) },
+      }),
+    });
+  // 聊天不需要深度思考：先要求最少思考（比較快），模型不支援這個參數就改用預設
+  let r = await call(true);
+  if (r.status === 400) r = await call(false);
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error("Gemini 錯誤：" + (d.error?.message || r.status));
   const reply = (d.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
