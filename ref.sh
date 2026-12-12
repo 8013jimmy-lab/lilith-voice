@@ -61,11 +61,13 @@ if [ "$1" = "back" ]; then
 fi
 
 if [ -n "$1" ]; then
-  N=$(printf "%02d" "$1")
+  N=$(printf "%02d" "$((10#$1))")
   [ -f $CAND/$N.wav ] || { echo "=== 找不到第 $1 句，請先執行 bash ref.sh ==="; exit 1; }
-  [ -f $REF_WAV ] && cp $REF_WAV $DRIVE/lilith_ref_old.wav && cp $REF_TXT $DRIVE/lilith_ref_old.txt
+  TXT=$(grep -F "$N|" $CAND/list.txt | head -1 | cut -d'|' -f2-)
+  [ -n "$TXT" ] || { echo "=== 清單裡找不到第 $1 句的台詞，請重新執行 bash ref.sh ==="; exit 1; }
+  [ -s $REF_TXT ] && cp $REF_WAV $DRIVE/lilith_ref_old.wav && cp $REF_TXT $DRIVE/lilith_ref_old.txt
   cp $CAND/$N.wav $REF_WAV
-  grep "^$N|" $CAND/list.txt | cut -d'|' -f2- > $REF_TXT
+  printf "%s\n" "$TXT" > $REF_TXT
   echo "=== 參考音檔換成第 $1 句：$(cat $REF_TXT) ==="
   restart_api
   echo "=== 不喜歡的話：bash /content/lilith-voice/ref.sh back ==="
