@@ -113,13 +113,87 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
     signal: AbortSignal.timeout(opts.timeout || 8000),
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({ model, max_tokens: maxTokens, system: systemText, messages }),
+    body: JSON.stringify({ model, max_tokens: maxTokens, system: systemText, messages, ...(opts.tools ? { tools: opts.tools } : {}) }),
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error("Claude 錯誤：" + (d.error?.message || r.status));
-  const reply = (d.content || []).filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+  const blocks = d.content || [];
+  const reply = blocks.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+  if (opts.rich) {
+    // 工具版：回傳文字、要在 iPhone 上做的動作、搜尋到的連結
+    const actions = blocks.filter((b) => b.type === "tool_use").map((b) => ({ type: b.name, ...b.input }));
+    const links = [];
+    const seen = new Set();
+    const addLink = (url, title) => {
+      if (url && !seen.has(url) && links.length < 3) seen.add(url) && links.push({ url, title: title || url });
+    };
+    for (const b of blocks) for (const c of b.citations || []) addLink(c.url, c.title);
+    for (const b of blocks)
+      if (b.type === "web_search_tool_result" && Array.isArray(b.content)) for (const x of b.content) addLink(x.url, x.title);
+    const searched = blocks.some((b) => b.type === "server_tool_use");
+    if (!reply && !actions.length) throw new Error("Claude 沒有回覆");
+    return { text: reply, actions, links: searched ? links : [], searched };
+  }
   if (!reply) throw new Error("Claude 沒有回覆");
   return reply;
+}
+
+// 給 Claude 的工具：上網搜尋（Anthropic 代為執行），以及要交給 iPhone 捷徑去做的動作
+const ACTION_TOOLS = [
+  {
+    name: "reminder",
+    description: "Add an item to the user's iPhone Reminders. Use only when he asks to be reminded / to note a to-do.",
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short reminder text in the user's language" },
+        when: { type: "string", description: "Local date-time 'YYYY-MM-DD HH:mm' (Asia/Taipei). Omit if no time." },
+      },
+      required: ["title"],
+    },
+  },
+  {
+    name: "event",
+    description: "Add an event to the user's iPhone Calendar (synced with Google Calendar). Use when he asks to schedule something.",
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        when: { type: "string", description: "Start, 'YYYY-MM-DD HH:mm' Asia/Taipei" },
+        end: { type: "string", description: "End, 'YYYY-MM-DD HH:mm'. Default one hour after start." },
+        location: { type: "string" },
+      },
+      required: ["title", "when"],
+    },
+  },
+  {
+    name: "alarm",
+    description: "Set an alarm on the user's iPhone Clock app.",
+    input_schema: {
+      type: "object",
+      properties: { when: { type: "string", description: "Time 'HH:mm' (24h)" }, title: { type: "string", description: "Alarm label" } },
+      required: ["when"],
+    },
+  },
+  {
+    name: "message",
+    description: "Draft a text message for the user to send. Only when he explicitly asks to send/text someone. He confirms before it is sent.",
+    input_schema: {
+      type: "object",
+      properties: { to: { type: "string", description: "Contact name as he said it" }, body: { type: "string" } },
+      required: ["to", "body"],
+    },
+  },
+];
+const SEARCH_TOOL = { type: "web_search_20250305", name: "web_search", max_uses: 2 };
+const useTools = () => (process.env.LILITH_TOOLS || "on") !== "off";
+
+function taipeiNow() {
+  const d = new Date();
+  const f = new Intl.DateTimeFormat("zh-TW", {
+    timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit", weekday: "long", hour: "2-digit", minute: "2-digit", hour12: false,
+  });
+  return f.format(d);
 }
 const useClaude = () => !!process.env.ANTHROPIC_API_KEY;
 
@@ -131,17 +205,18 @@ const MAX_CHARS = EN ? REPLY_MAX * 4 : REPLY_MAX; // 英文字母比較多
 const LANG_RULE = EN
   ? "\n\n【Language — this overrides every rule above about 繁體中文】Reply ONLY in natural, casual spoken English, every single time, even when he writes in Chinese and even if earlier replies in the history were Chinese. Never write any Chinese characters. Short and soft, like talking, not writing. No emoji, no stage directions."
   : "";
-function shorten(t) {
+function shorten(t, factor = 1) {
+  const MAX_CHARS_ = MAX_CHARS * factor;
   t = t.replace(/\s+/g, " ").trim();
-  if (t.length <= MAX_CHARS) return t;
+  if (t.length <= MAX_CHARS_) return t;
   const parts = t.match(/[^。！？!?….]+[。！？!?….]*\s*/g) || [t];
   let out = "";
   for (const p of parts) {
-    if (out && (out + p).length > MAX_CHARS) break;
+    if (out && (out + p).length > MAX_CHARS_) break;
     out += p;
   }
   out = out.trim();
-  return out.length > MAX_CHARS * 1.5 ? out.slice(0, MAX_CHARS) + (EN ? "." : "。") : out;
+  return out.length > MAX_CHARS_ * 1.5 ? out.slice(0, MAX_CHARS_) + (EN ? "." : "。") : out;
 }
 
 async function chat(text) {
@@ -160,11 +235,23 @@ async function chat(text) {
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
   let reply, by;
+  let extra = { actions: [], links: [] };
   if (useClaude()) {
     // Claude 最多等 6 秒；只有「太慢」才換 Gemini 救場，其他錯誤直接顯示出來（例如金鑰不對）
     by = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
     try {
-      reply = await claude(system, contents, 300, { timeout: 6000 });
+      if (useTools()) {
+        const toolRule = `\n\n【現在時間】${taipeiNow()}（台北時間）。
+【工具】
+- 他問到現在的資訊（地點、店家、營業時間、價格、交通、天氣、新聞、網址）時，一定要用 web_search 查，不要憑記憶回答；說出來的話不要念網址，連結會另外顯示給他。查完一樣用一兩句話回答。
+- 他要你提醒、排行程、設鬧鐘、傳訊息時，呼叫對應的工具（reminder / event / alarm / message），時間換算成台北時間的絕對時間；同時用一句話告訴他你做了什麼。沒被要求就不要用這些工具。`;
+        const rich = await claude(system + toolRule, contents, 600, { timeout: 25000, rich: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS] });
+        reply = rich.text;
+        extra = { actions: rich.actions, links: rich.links };
+        if (!reply && rich.actions.length) reply = EN ? "Okay, done." : "好，幫你弄好了。";
+      } else {
+        reply = await claude(system, contents, 300, { timeout: 6000 });
+      }
     } catch (e) {
       if (!isTimeout(e) || !process.env.GEMINI_API_KEY) {
         if (!isTimeout(e)) throw e;
@@ -195,8 +282,12 @@ async function chat(text) {
     }
   }
   if (!reply) by = "逾時";
-  reply = reply ? shorten(reply) : "嗯……我剛剛恍神了。你再說一次？";
+  // 說出來的話不要有網址（連結另外給）
+  if (reply) reply = reply.replace(/\(?https?:\/\/\S+\)?/g, "").replace(/\s+([，。,.!?！？])/g, "$1").trim();
+  reply = reply ? shorten(reply, extra.links.length ? 2.5 : 1) : "嗯……我剛剛恍神了。你再說一次？";
   const msg = { role: "lilith", text: reply, at: new Date().toISOString(), by };
+  if (extra.actions.length) msg.actions = extra.actions;
+  if (extra.links.length) msg.links = extra.links;
   history.push(msg);
   await store().setJSON("chat", history.slice(-200));
   return msg;
@@ -320,7 +411,19 @@ export default async (req) => {
         // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
         const v = (await store().get("voice", { type: "json" })) || {};
         // 沒有語音伺服器時不回傳 audio，讓捷徑的「如果」判斷為沒有值
-        return json(v.url ? { ...msg, audio: `${v.url}/tts?key=${encodeURIComponent(v.key)}&text=${encodeURIComponent(msg.text)}` } : msg);
+        // 給捷徑用的扁平欄位：第一個動作（action/title/when/end/location/to/body）與第一個連結（link）
+        const flat = {};
+        const a = (msg.actions || [])[0];
+        if (a) {
+          flat.action = a.type;
+          for (const k of ["title", "when", "end", "location", "to", "body"]) if (a[k]) flat[k] = a[k];
+          if (a.type === "event" && a.when && !a.end) {
+            const t = new Date(a.when.replace(" ", "T") + ":00+08:00");
+            if (!isNaN(t)) flat.end = new Date(t.getTime() + 3600e3).toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }).slice(0, 16);
+          }
+        }
+        if (msg.links?.length) flat.link = msg.links[0].url;
+        return json(v.url ? { ...msg, ...flat, audio: `${v.url}/tts?key=${encodeURIComponent(v.key)}&text=${encodeURIComponent(msg.text)}` } : { ...msg, ...flat });
       }
       if (req.method === "DELETE") {
         await store().setJSON("chat", []);

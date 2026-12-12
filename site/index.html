@@ -231,6 +231,21 @@ function bubble(m) {
     btn.className = "ghost"; btn.textContent = "▶ 念出來";
     btn.onclick = () => speakBubble(m.text, btn);
     acts.appendChild(btn);
+    // 她做的動作（提醒、行程…）和查到的連結
+    const NAMES = { reminder: "⏰ 提醒", event: "📅 行程", alarm: "🔔 鬧鐘", message: "💬 訊息" };
+    for (const a of m.actions || []) {
+      const d = document.createElement("div");
+      d.style.cssText = "font-size:13px;opacity:.75;margin-top:6px";
+      d.textContent = `${NAMES[a.type] || a.type}：${[a.title || a.body, a.to, a.when].filter(Boolean).join("・")}`;
+      b.appendChild(d);
+    }
+    for (const l of m.links || []) {
+      const x = document.createElement("a");
+      x.href = l.url; x.target = "_blank"; x.rel = "noopener";
+      x.textContent = "🔗 " + (l.title || l.url);
+      x.style.cssText = "display:block;font-size:13px;margin-top:6px;color:#c4a7ff;word-break:break-all";
+      b.appendChild(x);
+    }
     if (m.by) { // 顯示這句是哪個模型回的
       const tag = document.createElement("span");
       tag.style.cssText = "font-size:11px;opacity:.5;align-self:center";
