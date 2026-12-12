@@ -70,8 +70,11 @@ async function gemini(systemText, contents, maxTokens = 800) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("還沒設定 GEMINI_API_KEY");
   const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  // Netlify 函式約 10 秒就會被切斷（捷徑會收到錯誤頁），所以最多只等 GEMINI_TIMEOUT 毫秒
+  const signal = AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT || 8000));
   const call = (thinking) =>
     fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      signal,
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
@@ -112,7 +115,13 @@ async function chat(text) {
   await store().setJSON("chat", history.slice(-200)); // 先存使用者的話，方便確認請求有送到
   const contents = history.slice(-12).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
   const rule = `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。`;
-  const reply = shorten(await gemini((await getPersona()) + rule, contents, 150));
+  let reply;
+  try {
+    reply = shorten(await gemini((await getPersona()) + rule, contents, 150));
+  } catch (e) {
+    if (e.name !== "TimeoutError" && e.name !== "AbortError") throw e;
+    reply = "嗯……我剛剛恍神了。你再說一次？"; // 想太久時先回一句，避免捷徑出錯
+  }
   const msg = { role: "lilith", text: reply, at: new Date().toISOString() };
   history.push(msg);
   await store().setJSON("chat", history.slice(-200));
