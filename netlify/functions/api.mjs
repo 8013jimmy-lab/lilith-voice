@@ -443,7 +443,12 @@ export default async (req) => {
         let v = (await store().get("voice", { type: "json" })) || {};
         // 語音伺服器（Colab）關掉時不給 audio，免得捷徑卡在連不到的網址、後面的動作都沒做
         if (v.url) {
-          const ok = await fetch(`${v.url}/health`, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok).catch(() => false);
+          // 一定要真的回 {"ok":true} 才算開著（關掉的臨時網址有時會回一般網頁）
+          const ok = await fetch(`${v.url}/health`, { signal: AbortSignal.timeout(2500) })
+            .then((r) => (r.ok ? r.json() : {}))
+            .then((j) => j && j.ok === true)
+            .catch(() => false);
+          console.log("voice server", v.url, ok ? "up" : "down");
           if (!ok) v = {};
         }
         // 沒有語音伺服器時不回傳 audio，讓捷徑的「如果」判斷為沒有值
