@@ -149,37 +149,44 @@ async function chat(text) {
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
-  let reply;
+  let reply, by;
   if (useClaude()) {
-    // Claude 最多等 6 秒；太慢就換 Gemini Flash-Lite 救場（有設定 GEMINI_API_KEY 時）
+    // Claude 最多等 6 秒；只有「太慢」才換 Gemini 救場，其他錯誤直接顯示出來（例如金鑰不對）
+    by = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
     try {
       reply = await claude(system, contents, 300, { timeout: 6000 });
     } catch (e) {
-      if (!isTimeout(e) && !process.env.GEMINI_API_KEY) throw e;
-      if (process.env.GEMINI_API_KEY) {
+      if (!isTimeout(e) || !process.env.GEMINI_API_KEY) {
+        if (!isTimeout(e)) throw e;
+      } else {
+        by = backup + "（Claude 太慢，備用）";
         try {
           reply = await gemini(system, contents, 400, { model: backup, timeout: 3000 });
         } catch (e2) {
-          if (!isTimeout(e2)) throw isTimeout(e) ? e2 : e;
+          if (!isTimeout(e2)) throw e2;
         }
       }
     }
-  } else try {
-    // 主模型最多等 5.5 秒；太慢就換快的備用模型再等 3 秒，兩個都慢才回「恍神」
-    reply = await gemini(system, contents, 400, { model: main, timeout: main === backup ? 8000 : 5500 });
-  } catch (e) {
-    if (!isTimeout(e) || main === backup) {
+  } else {
+    by = main;
+    try {
+      // 主模型最多等 5.5 秒；太慢就換快的備用模型再等 3 秒，兩個都慢才回「恍神」
+      reply = await gemini(system, contents, 400, { model: main, timeout: main === backup ? 8000 : 5500 });
+    } catch (e) {
       if (!isTimeout(e)) throw e;
-    } else {
-      try {
-        reply = await gemini(system, contents, 400, { model: backup, timeout: 3000 });
-      } catch (e2) {
-        if (!isTimeout(e2)) throw e2;
+      if (main !== backup) {
+        by = backup + "（備用）";
+        try {
+          reply = await gemini(system, contents, 400, { model: backup, timeout: 3000 });
+        } catch (e2) {
+          if (!isTimeout(e2)) throw e2;
+        }
       }
     }
   }
+  if (!reply) by = "逾時";
   reply = reply ? shorten(reply) : "嗯……我剛剛恍神了。你再說一次？";
-  const msg = { role: "lilith", text: reply, at: new Date().toISOString() };
+  const msg = { role: "lilith", text: reply, at: new Date().toISOString(), by };
   history.push(msg);
   await store().setJSON("chat", history.slice(-200));
   return msg;

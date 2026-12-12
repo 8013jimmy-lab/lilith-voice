@@ -230,7 +230,14 @@ function bubble(m) {
     const btn = document.createElement("button");
     btn.className = "ghost"; btn.textContent = "▶ 念出來";
     btn.onclick = () => speakBubble(m.text, btn);
-    acts.appendChild(btn); b.appendChild(acts);
+    acts.appendChild(btn);
+    if (m.by) { // 顯示這句是哪個模型回的
+      const tag = document.createElement("span");
+      tag.style.cssText = "font-size:11px;opacity:.5;align-self:center";
+      tag.textContent = m.by;
+      acts.appendChild(tag);
+    }
+    b.appendChild(acts);
   }
   $("chatLog").appendChild(b);
   $("chatLog").scrollTop = $("chatLog").scrollHeight;
