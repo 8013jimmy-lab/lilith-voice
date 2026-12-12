@@ -341,6 +341,7 @@ export default async (req) => {
 
     return json({ error: "找不到" }, 404);
   } catch (e) {
+    console.error("api error:", e?.stack || e);
     return json({ error: String(e?.message || e) }, 500);
   }
 };
