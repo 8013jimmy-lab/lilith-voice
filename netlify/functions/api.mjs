@@ -155,7 +155,7 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
 const ACTION_TOOLS = [
   {
     name: "reminder",
-    description: "Add an item to the user's iPhone Reminders. Use only when he asks to be reminded / to note a to-do.",
+    description: "Add an item to the user's iPhone Reminders. Call it ONLY when his latest message explicitly asks you to create a new one right now. Never for questions (e.g. how long until my alarm), small talk, goodbyes, or things already done earlier in the conversation.",
     input_schema: {
       type: "object",
       properties: {
@@ -167,7 +167,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "event",
-    description: "Add an event to the user's iPhone Calendar (synced with Google Calendar). Use when he asks to schedule something.",
+    description: "Add an event to the user's iPhone Calendar (synced with Google Calendar). Call it ONLY when his latest message explicitly asks you to create a new one right now. Never for questions (e.g. how long until my alarm), small talk, goodbyes, or things already done earlier in the conversation.",
     input_schema: {
       type: "object",
       properties: {
@@ -181,7 +181,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "alarm",
-    description: "Set an alarm on the user's iPhone Clock app.",
+    description: "Set a NEW alarm on the user's iPhone Clock app. Call it ONLY when his latest message explicitly asks you to create a new one right now. Never for questions (e.g. how long until my alarm), small talk, goodbyes, or things already done earlier in the conversation.",
     input_schema: {
       type: "object",
       properties: { when: { type: "string", description: "Time 'HH:mm' (24h)" }, title: { type: "string", description: "Alarm label" } },
@@ -285,10 +285,15 @@ async function chat(text) {
     by = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
     try {
       if (useTools()) {
+        const done = history.filter((m) => m.role !== "user" && m.actions && m.actions.length).slice(-5)
+          .map((m) => `${m.at ? new Date(m.at).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""} ${m.actions.map((a) => a.type + " " + (a.when || "") + " " + (a.title || a.to || "")).join("、")}`);
+        const didRule = done.length ? `【你最近真的執行過的動作（系統紀錄，台北時間）】\n- ${done.join("\n- ")}\n只有這些是真的做過的；他問起時就照這個回答，不要說不確定。` : "【你最近沒有執行過任何提醒、鬧鐘或訊息動作。】";
         const toolRule = `\n\n【現在時間】${taipeiNow()}（台北時間）。
 【工具】
 - 他問到現在的資訊（地點、店家、營業時間、價格、交通、天氣、新聞、網址）時，一定要用 web_search 查，不要憑記憶回答；說出來的話不要念網址，連結會另外顯示給他。查完一樣用一兩句話回答。
-- 他要你提醒、排行程、設鬧鐘、傳訊息時，呼叫對應的工具（reminder / event / alarm / message），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。沒被要求就不要用這些工具。`;
+- 他要你提醒、排行程、設鬧鐘、傳訊息時，呼叫對應的工具（reminder / event / alarm / message），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
+- 只有他「最新這句話」明確要你新增時才呼叫這些工具。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
+${didRule}`;
         const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS] });
         reply = rich.text;
         extra = { actions: rich.actions, links: rich.links };
