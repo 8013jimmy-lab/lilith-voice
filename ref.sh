@@ -4,6 +4,7 @@
 #   bash /content/lilith-voice/ref.sh        挑 10 句比較平靜的候選，放到 雲端硬碟/lilith_ref_candidates/ 讓你試聽
 #   bash /content/lilith-voice/ref.sh 3      改用第 3 句當參考音檔（連線碼不會變）
 #   bash /content/lilith-voice/ref.sh back   換回上一個參考音檔
+#   bash /content/lilith-voice/ref.sh vol 0.5  她的音量（1 = 原本，0.5 = 一半，1.5 = 大一點）
 set -e
 PY=/opt/conda/envs/gsv/bin/python
 [ -x $PY ] || PY=python3
@@ -27,6 +28,14 @@ restart_api() {
     echo "=== 語音伺服器沒有在跑；下次執行 voice.sh 就會用新的參考音檔 ==="
   fi
 }
+
+if [ "$1" = "vol" ]; then
+  [ -n "$2" ] || { echo "=== 用法：bash ref.sh vol 0.5 ==="; exit 1; }
+  echo "$2" > $DRIVE/lilith_vol.txt
+  echo "=== 音量設為 $2 倍 ==="
+  restart_api
+  exit 0
+fi
 
 if [ "$1" = "back" ]; then
   [ -f $DRIVE/lilith_ref_old.wav ] || { echo "=== 沒有上一個參考音檔 ==="; exit 1; }
