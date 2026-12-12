@@ -9,7 +9,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 KEY = os.environ["VOICE_KEY"]
 REF_WAV = os.environ["REF_WAV"]
-PROMPT = open(os.environ["REF_TXT"], encoding="utf-8").read().strip()
+REF_TXT = os.environ["REF_TXT"]
+
+
+def prompt_text():
+    # 每次都重新讀，換參考音檔（ref.sh）後不用重啟
+    return open(REF_TXT, encoding="utf-8").read().strip()
+
 BACKEND = os.environ.get("BACKEND", "http://127.0.0.1:9880")
 
 app = FastAPI()
@@ -33,7 +39,7 @@ def tts(text: str, request: Request, key: str = ""):
             text=text,
             text_lang="zh",
             ref_audio_path=REF_WAV,
-            prompt_text=PROMPT,
+            prompt_text=prompt_text(),
             prompt_lang="zh",
             text_split_method="cut5",
             batch_size=1,
