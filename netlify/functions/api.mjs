@@ -220,8 +220,8 @@ export default async (req) => {
         const msg = await chat(text);
         // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
         const v = (await store().get("voice", { type: "json" })) || {};
-        const audio = v.url ? `${v.url}/tts?key=${encodeURIComponent(v.key)}&text=${encodeURIComponent(msg.text)}` : "";
-        return json({ ...msg, audio });
+        // 沒有語音伺服器時不回傳 audio，讓捷徑的「如果」判斷為沒有值
+        return json(v.url ? { ...msg, audio: `${v.url}/tts?key=${encodeURIComponent(v.key)}&text=${encodeURIComponent(msg.text)}` } : msg);
       }
       if (req.method === "DELETE") {
         await store().setJSON("chat", []);
