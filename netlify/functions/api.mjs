@@ -94,6 +94,35 @@ async function gemini(systemText, contents, maxTokens = 800, opts = {}) {
   return reply;
 }
 
+// ===== Claude（設定 ANTHROPIC_API_KEY 就改用 Claude；模型用 CLAUDE_MODEL，預設 Haiku 5.5）=====
+async function claude(systemText, contents, maxTokens = 400, opts = {}) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  const model = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
+  // Claude 要求 user / assistant 交替、而且第一句是 user：把連續同一方的話合併
+  const messages = [];
+  for (const c of contents) {
+    const role = c.role === "user" ? "user" : "assistant";
+    const text = (c.parts || []).map((p) => p.text || "").join("");
+    if (!text) continue;
+    if (messages.length && messages[messages.length - 1].role === role) messages[messages.length - 1].content += "\n" + text;
+    else messages.push({ role, content: text });
+  }
+  while (messages.length && messages[0].role !== "user") messages.shift();
+  if (!messages.length) throw new Error("沒有文字");
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    signal: AbortSignal.timeout(opts.timeout || 8000),
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model, max_tokens: maxTokens, system: systemText, messages }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("Claude 錯誤：" + (d.error?.message || r.status));
+  const reply = (d.content || []).filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+  if (!reply) throw new Error("Claude 沒有回覆");
+  return reply;
+}
+const useClaude = () => !!process.env.ANTHROPIC_API_KEY;
+
 // 回覆長度上限（字），可用環境變數 REPLY_MAX 調整；越短念得越快
 const REPLY_MAX = Number(process.env.REPLY_MAX || 30);
 function shorten(t) {
@@ -121,7 +150,21 @@ async function chat(text) {
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
   let reply;
-  try {
+  if (useClaude()) {
+    // Claude 最多等 6 秒；太慢就換 Gemini Flash-Lite 救場（有設定 GEMINI_API_KEY 時）
+    try {
+      reply = await claude(system, contents, 300, { timeout: 6000 });
+    } catch (e) {
+      if (!isTimeout(e) && !process.env.GEMINI_API_KEY) throw e;
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          reply = await gemini(system, contents, 400, { model: backup, timeout: 3000 });
+        } catch (e2) {
+          if (!isTimeout(e2)) throw isTimeout(e) ? e2 : e;
+        }
+      }
+    }
+  } else try {
     // 主模型最多等 5.5 秒；太慢就換快的備用模型再等 3 秒，兩個都慢才回「恍神」
     reply = await gemini(system, contents, 400, { model: main, timeout: main === backup ? 8000 : 5500 });
   } catch (e) {
@@ -181,7 +224,8 @@ async function game(req) {
 - 緊急的時候更短、更直接。`;
   const prompt = `事件：${event}${detail ? "\n細節：" + detail : ""}${status ? "\n目前狀態：\n" + status : ""}${recent.length ? "\n你最近說過：" + recent.join(" / ") : ""}`;
   try {
-    const text = (await gemini(system, [{ role: "user", parts: [{ text: prompt }] }], 200)).replace(/\s+/g, " ").slice(0, 120);
+    const ask = [{ role: "user", parts: [{ text: prompt }] }];
+    const text = (useClaude() ? await claude(system, ask, 200) : await gemini(system, ask, 200)).replace(/\s+/g, " ").slice(0, 120);
     await store().setJSON("game_recent", [...recent, text].slice(-6));
     const v = (await store().get("voice", { type: "json" })) || {};
     return gameJson({ text, voice: v.url ? { url: v.url, key: v.key } : null });
