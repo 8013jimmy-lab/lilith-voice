@@ -267,7 +267,14 @@ async function chat(text) {
     ? `\n\n【Length】This is a voice chat: reply with one or two short sentences, at most ${REPLY_MAX * 0.7 | 0} words.` + LANG_RULE + CATCH_RULE
     : `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。
 【口吻】語氣、用字、開頭照角色設定（設定裡說不用的語氣詞就不要用）；用台灣用詞（例如「影片」不是「視頻」），不要書面語、不要播報腔。` + CATCH_RULE;
-  const system = (await getPersona()) + rule;
+  // 避免老是講同一句：把最近說過的話列出來，請她換說法
+  const said = [...new Set(history.filter((m) => m.role !== "user" && m.text).slice(-25).map((m) => m.text.trim()))].slice(-15);
+  const fresh = said.length
+    ? (EN
+        ? `\n\n【Don't repeat yourself】Lines you said recently:\n- ${said.join("\n- ")}\nDon't reuse these lines or their structure. Greetings and goodnights especially: say it differently each time — mention something from today, something about tomorrow, or just a few soft words.`
+        : `\n\n【不要重複】你最近說過這些話：\n- ${said.join("\n- ")}\n不要再用這些句子或一樣的句型。打招呼、說晚安、道別尤其要每次換說法：可以提今天聊過的事、明天的事，或只是很短的一句。`)
+    : "";
+  const system = (await getPersona()) + rule + fresh;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
