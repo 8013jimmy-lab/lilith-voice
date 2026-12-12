@@ -5,6 +5,7 @@
 #   bash /content/lilith-voice/ref.sh 3      改用第 3 句當參考音檔（連線碼不會變）
 #   bash /content/lilith-voice/ref.sh back   換回上一個參考音檔
 #   bash /content/lilith-voice/ref.sh vol 0.5  她的音量（1 = 原本，0.5 = 一半，1.5 = 大一點）
+#   bash /content/lilith-voice/ref.sh lang en  英文模式（念英文比較穩）；lang zh 換回中文
 set -e
 PY=/opt/conda/envs/gsv/bin/python
 [ -x $PY ] || PY=python3
@@ -28,6 +29,21 @@ restart_api() {
     echo "=== 語音伺服器沒有在跑；下次執行 voice.sh 就會用新的參考音檔 ==="
   fi
 }
+
+if [ "$1" = "lang" ]; then
+  L=${2:-zh}
+  echo "$L" > $DRIVE/lilith_lang.txt
+  if [ "$L" = "en" ]; then
+    G=$(ls /content/GPT-SoVITS/GPT_SoVITS/pretrained_models/s1v3.ckpt 2>/dev/null || ls /content/GPT-SoVITS/GPT_SoVITS/pretrained_models/*s1*.ckpt 2>/dev/null | head -1)
+  else
+    G=$(ls -v $DRIVE/lilith_models/GPT_weights_v2Pro/*.ckpt | tail -1)
+  fi
+  [ -n "$G" ] || { echo "=== 找不到模型檔 ==="; exit 1; }
+  R=$(curl -s -G http://127.0.0.1:9880/set_gpt_weights --data-urlencode "weights_path=$G")
+  echo "=== 語言模式：$L（前段模型 $(basename $G)）$R ==="
+  echo "=== 記得 Netlify 的 REPLY_LANG 也要設成一樣（en 或刪掉）==="
+  exit 0
+fi
 
 if [ "$1" = "vol" ]; then
   [ -n "$2" ] || { echo "=== 用法：bash ref.sh vol 0.5 ==="; exit 1; }

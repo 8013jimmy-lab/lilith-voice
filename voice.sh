@@ -69,6 +69,11 @@ pkill -f api_v2.py; pkill -f lilith_api; sleep 2
 setsid nohup python api_v2.py -a 127.0.0.1 -p 9880 -c GPT_SoVITS/configs/tts_infer.yaml > /content/api_v2.log 2>&1 < /dev/null &
 for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:9880/docs && break; sleep 5; done
 G=$(ls -v $D/GPT_weights_v2Pro/*.ckpt | tail -1)
+# 英文模式（ref.sh lang en）：前段改用原本會講英文的預訓練模型，音色還是莉莉絲
+if [ "$(cat /content/drive/MyDrive/lilith_lang.txt 2>/dev/null)" = "en" ]; then
+  PRE=$(ls /content/GPT-SoVITS/GPT_SoVITS/pretrained_models/s1v3.ckpt 2>/dev/null || ls /content/GPT-SoVITS/GPT_SoVITS/pretrained_models/*s1*.ckpt 2>/dev/null | head -1)
+  [ -n "$PRE" ] && G=$PRE && echo "=== 英文模式：使用預訓練的前段模型 ==="
+fi
 S=$(ls -v $D/SoVITS_weights_v2Pro/*.pth | tail -1)
 curl -s -G http://127.0.0.1:9880/set_gpt_weights --data-urlencode "weights_path=$G" > /dev/null
 curl -s -G http://127.0.0.1:9880/set_sovits_weights --data-urlencode "weights_path=$S" > /dev/null
