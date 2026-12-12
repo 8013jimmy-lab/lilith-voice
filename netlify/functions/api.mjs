@@ -201,6 +201,24 @@ const ACTION_TOOLS = [
 const SEARCH_TOOL = { type: "web_search_20250305", name: "web_search", max_uses: 2 };
 const useTools = () => (process.env.LILITH_TOOLS || "on") !== "off";
 
+// 她只呼叫工具、沒說話時，自己補一句確認
+function confirmText(a) {
+  const t = a.title || a.body || "";
+  const w = a.when || "";
+  if (EN) {
+    if (a.type === "reminder") return `Okay, I'll remind you${w ? " at " + w : ""}: ${t}.`;
+    if (a.type === "event") return `Okay, I put ${t} on your calendar${w ? " for " + w : ""}.`;
+    if (a.type === "alarm") return `Okay, alarm set for ${w}.`;
+    if (a.type === "message") return `Okay, here's the message for ${a.to}. Check it before sending.`;
+    return "Okay, done.";
+  }
+  if (a.type === "reminder") return `好，${w ? w + " " : ""}提醒你${t}。`;
+  if (a.type === "event") return `好，幫你把${t}排進行事曆了${w ? "，" + w : ""}。`;
+  if (a.type === "alarm") return `好，鬧鐘設在 ${w}。`;
+  if (a.type === "message") return `好，傳給${a.to}的訊息幫你寫好了，送出前看一下喔。`;
+  return "好，幫你弄好了。";
+}
+
 function taipeiNow() {
   const d = new Date();
   const f = new Intl.DateTimeFormat("zh-TW", {
@@ -261,7 +279,7 @@ async function chat(text) {
         const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS] });
         reply = rich.text;
         extra = { actions: rich.actions, links: rich.links };
-        if (!reply && rich.actions.length) reply = EN ? "Okay, done." : "好，幫你弄好了。";
+        if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
       } else {
         reply = await claude(system, contents, 300, { timeout: 6000 });
       }
@@ -422,7 +440,12 @@ export default async (req) => {
         const text = req.method === "GET" ? url.searchParams.get("text") : (await req.json()).text;
         const msg = await chat(text);
         // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
-        const v = (await store().get("voice", { type: "json" })) || {};
+        let v = (await store().get("voice", { type: "json" })) || {};
+        // 語音伺服器（Colab）關掉時不給 audio，免得捷徑卡在連不到的網址、後面的動作都沒做
+        if (v.url) {
+          const ok = await fetch(`${v.url}/health`, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok).catch(() => false);
+          if (!ok) v = {};
+        }
         // 沒有語音伺服器時不回傳 audio，讓捷徑的「如果」判斷為沒有值
         // 給捷徑用的扁平欄位：第一個動作（action/title/when/end/location/to/body）與第一個連結（link）
         const flat = {};
