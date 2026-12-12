@@ -129,7 +129,7 @@ const REPLY_MAX = Number(process.env.REPLY_MAX || 30);
 const EN = (process.env.REPLY_LANG || "").toLowerCase().startsWith("en");
 const MAX_CHARS = EN ? REPLY_MAX * 4 : REPLY_MAX; // 英文字母比較多
 const LANG_RULE = EN
-  ? "\n\n【Language】Always reply in natural, casual spoken English (even when he writes in Chinese). Short and soft, like talking, not writing. No emoji, no stage directions."
+  ? "\n\n【Language — this overrides every rule above about 繁體中文】Reply ONLY in natural, casual spoken English, every single time, even when he writes in Chinese and even if earlier replies in the history were Chinese. Never write any Chinese characters. Short and soft, like talking, not writing. No emoji, no stage directions."
   : "";
 function shorten(t) {
   t = t.replace(/\s+/g, " ").trim();
