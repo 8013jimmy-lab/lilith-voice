@@ -180,7 +180,7 @@ export default async (req) => {
   if (url.pathname === "/game") return game(req);
 
   const pw = process.env.SITE_PASSWORD;
-  if (!pw || req.headers.get("x-password") !== pw) return json({ error: "密碼錯誤" }, 401);
+  if (!pw || (req.headers.get("x-password") || url.searchParams.get("pw")) !== pw) return json({ error: "密碼錯誤" }, 401);
 
   const route = url.pathname.replace(/^\/api\/?/, "");
   try {
@@ -213,9 +213,10 @@ export default async (req) => {
     }
 
     if (route === "chat") {
-      if (req.method === "GET") return json((await store().get("chat", { type: "json" })) || []);
-      if (req.method === "POST") {
-        const { text } = await req.json();
+      if (req.method === "GET" && !url.searchParams.get("text")) return json((await store().get("chat", { type: "json" })) || []);
+      if (req.method === "POST" || req.method === "GET") {
+        // GET ?pw=密碼&text=內容 給 iPhone 捷徑用
+        const text = req.method === "GET" ? url.searchParams.get("text") : (await req.json()).text;
         const msg = await chat(text);
         // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
         const v = (await store().get("voice", { type: "json" })) || {};
