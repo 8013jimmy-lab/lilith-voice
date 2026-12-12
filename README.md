@@ -12,12 +12,10 @@ from google.colab import drive
 drive.mount('/content/drive')
 ```
 
-3. 第二格：下載這些腳本（repo 是私人的，需要 GitHub Token，存在 Colab 的「密鑰」裡，名稱 `GH_TOKEN`）
+3. 第二格：下載這些腳本
 
-```python
-from google.colab import userdata
-t = userdata.get('GH_TOKEN')
-!rm -rf /content/lilith-voice && git clone -q https://{t}@github.com/8013jimmy-lab/lilith-voice.git /content/lilith-voice && echo 下載完成
+```
+!rm -rf /content/lilith-voice && git clone -q https://github.com/8013jimmy-lab/lilith-voice.git /content/lilith-voice && echo 下載完成
 ```
 
 ## 直接讓 Lilith 說話（模型已在雲端硬碟）
