@@ -43,3 +43,9 @@ drive.mount('/content/drive')
 - `train.sh`：完整安裝、下載資料、整理標註檔、啟動訓練介面
 - `infer.sh`：安裝後載入雲端硬碟 `lilith_models` 裡最新的模型，啟動推理介面
 - `tunnel.sh`：建立 Cloudflare 臨時連結（自動重試）
+
+## 只下載 Lilith 語音資料（給 Applio / RVC 唱歌用）
+
+```
+!bash /content/lilith-voice/data.sh
+```
