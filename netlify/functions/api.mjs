@@ -193,7 +193,10 @@ const ACTION_TOOLS = [
     description: "Draft a text message for the user to send. Only when he explicitly asks to send/text someone. He confirms before it is sent.",
     input_schema: {
       type: "object",
-      properties: { to: { type: "string", description: "Contact name as he said it" }, body: { type: "string" } },
+      properties: {
+        to: { type: "string", description: "Contact name as he said it" },
+        body: { type: "string", description: "The message text he wants to send, written in the SAME language he spoke (繁體中文 if he spoke Chinese), never translated to English even if you reply in English. Write it as him, first person, natural Taiwanese wording." },
+      },
       required: ["to", "body"],
     },
   },
