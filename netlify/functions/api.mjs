@@ -236,6 +236,9 @@ const REPLY_MAX = Number(process.env.REPLY_MAX || 30);
 // 回覆語言：REPLY_LANG=en 讓她講英文（預設中文）
 const EN = (process.env.REPLY_LANG || "").toLowerCase().startsWith("en");
 const MAX_CHARS = EN ? REPLY_MAX * 4 : REPLY_MAX; // 英文字母比較多
+// 口頭禪不要每句都用
+const CATCH_RULE =
+  "\n【口頭禪】角色設定裡的口頭禪（例如「嗯。」「我在。」「慢慢來。」）是點綴，大約每四、五句才自然出現一次；不要每句都用，也不要每次都用「嗯」開頭。看看最近幾句你已經說過的，避免重複同樣的開頭和句子。";
 const LANG_RULE = EN
   ? "\n\n【Language — this overrides every rule above about 繁體中文】Reply ONLY in natural, casual spoken English, every single time, even when he writes in Chinese and even if earlier replies in the history were Chinese. Never write any Chinese characters. Short and soft, like talking, not writing. No emoji, no stage directions."
   : "";
@@ -261,9 +264,9 @@ async function chat(text) {
   await store().setJSON("chat", history.slice(-200)); // 先存使用者的話，方便確認請求有送到
   const contents = history.slice(-12).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
   const rule = EN
-    ? `\n\n【Length】This is a voice chat: reply with one or two short sentences, at most ${REPLY_MAX * 0.7 | 0} words.` + LANG_RULE
+    ? `\n\n【Length】This is a voice chat: reply with one or two short sentences, at most ${REPLY_MAX * 0.7 | 0} words.` + LANG_RULE + CATCH_RULE
     : `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。
-【口吻】用台灣人平常聊天的口語，不要書面語、不要播報腔：句子可以不完整，多用「嗯」「喔」「欸」「啦」「吧」這類語氣詞，用台灣用詞（例如「影片」不是「視頻」、「品質」不是「質量」）。`;
+【口吻】用台灣人平常聊天的口語，不要書面語、不要播報腔：句子可以不完整，語氣詞自然用就好，用台灣用詞（例如「影片」不是「視頻」、「品質」不是「質量」）。` + CATCH_RULE;
   const system = (await getPersona()) + rule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
