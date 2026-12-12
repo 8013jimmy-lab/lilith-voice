@@ -69,6 +69,15 @@ def to_simplified(text):
         return text
 
 
+def detect_lang(text):
+    # 自動判斷：全中文 zh、全英文 en、中英混合 auto
+    has_cjk = any("\u4e00" <= c <= "\u9fff" for c in text)
+    has_latin = any(c.isascii() and c.isalpha() for c in text)
+    if has_cjk and has_latin:
+        return "auto"
+    return "zh" if has_cjk else "en"
+
+
 def prompt_text():
     # 每次都重新讀，換參考音檔（ref.sh）後不用重啟
     return open(REF_TXT, encoding="utf-8").read().strip()
@@ -91,10 +100,11 @@ def tts(text: str, request: Request, key: str = ""):
     text = text.strip()[:1000]
     if not text:
         return Response("沒有文字", status_code=400)
+    lang = detect_lang(text)
     q = urllib.parse.urlencode(
         dict(
-            text=to_simplified(text),
-            text_lang="zh",
+            text=to_simplified(text) if lang != "en" else text,
+            text_lang=lang,
             ref_audio_path=REF_WAV,
             prompt_text=prompt_text(),
             prompt_lang="zh",

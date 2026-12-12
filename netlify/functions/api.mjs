@@ -125,16 +125,23 @@ const useClaude = () => !!process.env.ANTHROPIC_API_KEY;
 
 // 回覆長度上限（字），可用環境變數 REPLY_MAX 調整；越短念得越快
 const REPLY_MAX = Number(process.env.REPLY_MAX || 30);
+// 回覆語言：REPLY_LANG=en 讓她講英文（預設中文）
+const EN = (process.env.REPLY_LANG || "").toLowerCase().startsWith("en");
+const MAX_CHARS = EN ? REPLY_MAX * 4 : REPLY_MAX; // 英文字母比較多
+const LANG_RULE = EN
+  ? "\n\n【Language】Always reply in natural, casual spoken English (even when he writes in Chinese). Short and soft, like talking, not writing. No emoji, no stage directions."
+  : "";
 function shorten(t) {
   t = t.replace(/\s+/g, " ").trim();
-  if (t.length <= REPLY_MAX) return t;
-  const parts = t.match(/[^。！？!?…]+[。！？!?…]*/g) || [t];
+  if (t.length <= MAX_CHARS) return t;
+  const parts = t.match(/[^。！？!?….]+[。！？!?….]*\s*/g) || [t];
   let out = "";
   for (const p of parts) {
-    if (out && (out + p).length > REPLY_MAX) break;
+    if (out && (out + p).length > MAX_CHARS) break;
     out += p;
   }
-  return out.length > REPLY_MAX * 1.5 ? out.slice(0, REPLY_MAX) + "。" : out;
+  out = out.trim();
+  return out.length > MAX_CHARS * 1.5 ? out.slice(0, MAX_CHARS) + (EN ? "." : "。") : out;
 }
 
 async function chat(text) {
@@ -144,7 +151,9 @@ async function chat(text) {
   history.push({ role: "user", text, at: new Date().toISOString() });
   await store().setJSON("chat", history.slice(-200)); // 先存使用者的話，方便確認請求有送到
   const contents = history.slice(-12).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
-  const rule = `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。
+  const rule = EN
+    ? `\n\n【Length】This is a voice chat: reply with one or two short sentences, at most ${REPLY_MAX * 0.7 | 0} words.` + LANG_RULE
+    : `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。
 【口吻】用台灣人平常聊天的口語，不要書面語、不要播報腔：句子可以不完整，多用「嗯」「喔」「欸」「啦」「吧」這類語氣詞，用台灣用詞（例如「影片」不是「視頻」、「品質」不是「質量」）。`;
   const system = (await getPersona()) + rule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
@@ -229,7 +238,7 @@ async function game(req) {
 你正在和他一起玩他自己做的網頁遊戲《黑潮撤離》，你是他的隊友。遊戲裡發生了事件，你要用莉莉絲的口吻說一句很短的話（大約 5 到 20 個字），像隊友在語音頻道裡隨口說的話。
 - 只回那一句台詞，不要解釋。
 - 不要每次都用同樣的句子，避開最近說過的話。
-- 緊急的時候更短、更直接。`;
+- 緊急的時候更短、更直接。` + LANG_RULE;
   const prompt = `事件：${event}${detail ? "\n細節：" + detail : ""}${status ? "\n目前狀態：\n" + status : ""}${recent.length ? "\n你最近說過：" + recent.join(" / ") : ""}`;
   try {
     const ask = [{ role: "user", parts: [{ text: prompt }] }];
