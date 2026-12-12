@@ -43,6 +43,9 @@
   .bubble .bacts button { padding:4px 10px; font-size:13px; }
   .switch { display:flex; align-items:center; gap:6px; color:var(--dim); font-size:14px; }
   .switch input { width:auto; }
+  #micBtn { flex:0 0 auto; min-width:64px; font-size:20px; }
+  #micBtn.on { background:#ff8a8a; animation:pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity:.6; } }
 </style>
 </head>
 <body>
@@ -71,9 +74,10 @@
         <b>和 Lilith 聊天</b>
         <label class="switch"><input id="autoSpeak" type="checkbox" checked>自動念出來</label>
       </div>
+      <label class="switch" id="talkModeRow" style="margin-bottom:6px"><input id="talkMode" type="checkbox">語音對話模式（她說完自動換你說）</label>
       <div id="chatLog"></div>
       <div class="row"><textarea id="chatInput" style="min-height:52px" placeholder="跟 Lilith 說話…"></textarea></div>
-      <div class="row"><button id="chatSend">送出</button><button id="chatClear" class="ghost" style="flex:0 0 auto">清除對話</button></div>
+      <div class="row"><button id="micBtn" class="ghost" title="按一下開始說話">🎤</button><button id="chatSend">送出</button><button id="chatClear" class="ghost" style="flex:0 0 auto">清除對話</button></div>
       <div id="chatMsg" class="msg"></div>
       <details style="margin-top:10px">
         <summary>Lilith 的角色設定</summary>
@@ -238,8 +242,12 @@ async function speakBubble(text, btn) {
   try {
     let url = audioCache.get("c:" + text);
     if (!url) { url = await speak(text); audioCache.set("c:" + text, url); }
-    player.src = url; await player.play().catch(() => {});
+    player.src = url;
+    await player.play().catch(() => {});
     btn.textContent = old;
+    btn.disabled = false;
+    await new Promise((res) => { player.onended = res; player.onpause = res; });
+    return;
   } catch (e) { btn.textContent = old; $("chatMsg").textContent = e.message; $("chatMsg").className = "msg bad"; }
   btn.disabled = false;
 }
@@ -261,10 +269,48 @@ async function sendChat() {
     const m = await api("chat", { method: "POST", body: JSON.stringify({ text }) });
     wait.remove();
     const b = bubble(m);
-    if ($("autoSpeak").checked && voice.url) speakBubble(m.text, b.querySelector("button"));
+    $("chatSend").disabled = false;
+    if ($("autoSpeak").checked && voice.url) await speakBubble(m.text, b.querySelector("button"));
+    if ($("talkMode").checked) setTimeout(listen, 300);
   } catch (e) { wait.remove(); $("chatMsg").textContent = e.message; $("chatMsg").className = "msg bad"; }
   $("chatSend").disabled = false;
 }
+
+// ===== 麥克風（瀏覽器內建語音辨識）=====
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+function listen() {
+  if (!SR || rec) return;
+  player.pause();
+  rec = new SR();
+  rec.lang = "zh-TW";
+  rec.interimResults = true;
+  rec.continuous = false;
+  let finalText = "";
+  $("micBtn").classList.add("on");
+  $("chatMsg").className = "msg"; $("chatMsg").textContent = "我在聽…";
+  rec.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+      else interim += e.results[i][0].transcript;
+    }
+    $("chatInput").value = finalText + interim;
+  };
+  rec.onerror = (e) => {
+    $("chatMsg").className = "msg bad";
+    $("chatMsg").textContent = e.error === "not-allowed" ? "麥克風被拒絕了，請到瀏覽器設定允許這個網站使用麥克風" : e.error === "no-speech" ? "沒聽到聲音" : "語音辨識錯誤：" + e.error;
+  };
+  rec.onend = () => {
+    rec = null;
+    $("micBtn").classList.remove("on");
+    if ($("chatMsg").textContent === "我在聽…") $("chatMsg").textContent = "";
+    if ($("chatInput").value.trim()) sendChat();
+  };
+  try { rec.start(); } catch { rec = null; $("micBtn").classList.remove("on"); }
+}
+if (!SR) { $("micBtn").classList.add("hidden"); $("talkModeRow").classList.add("hidden"); }
+$("micBtn").onclick = () => { if (rec) rec.stop(); else listen(); };
 $("chatSend").onclick = sendChat;
 $("chatInput").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); } };
 $("chatClear").onclick = async () => { if (!confirm("清除所有對話？")) return; await api("chat", { method: "DELETE" }); $("chatLog").innerHTML = ""; };
