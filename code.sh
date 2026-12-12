@@ -1,7 +1,7 @@
 #!/bin/bash
 # 重新建立網站語音伺服器的連結，並印出新的連線碼（語音伺服器要已經在跑）
 # 用法（Colab 終端機）：bash /content/lilith-voice/code.sh
-PID=$(pgrep -f "uvicorn lilith_api" | head -1)
+PID=$(pgrep -f "uvicorn (lilith_api|rvc_api)" | head -1)
 [ -n "$PID" ] || { echo "=== 語音伺服器沒在跑，請重新執行 voice.sh ==="; exit 1; }
 KEY=$(tr '\0' '\n' < /proc/$PID/environ | grep '^VOICE_KEY=' | cut -d= -f2)
 bash /content/lilith-voice/tunnel.sh 9890 > /dev/null
