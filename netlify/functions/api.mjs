@@ -90,14 +90,29 @@ async function gemini(systemText, contents, maxTokens = 800) {
   return reply;
 }
 
+// 回覆長度上限（字），可用環境變數 REPLY_MAX 調整；越短念得越快
+const REPLY_MAX = Number(process.env.REPLY_MAX || 30);
+function shorten(t) {
+  t = t.replace(/\s+/g, " ").trim();
+  if (t.length <= REPLY_MAX) return t;
+  const parts = t.match(/[^。！？!?…]+[。！？!?…]*/g) || [t];
+  let out = "";
+  for (const p of parts) {
+    if (out && (out + p).length > REPLY_MAX) break;
+    out += p;
+  }
+  return out.length > REPLY_MAX * 1.5 ? out.slice(0, REPLY_MAX) + "。" : out;
+}
+
 async function chat(text) {
   text = String(text || "").trim().slice(0, 2000);
   if (!text) throw new Error("沒有文字");
   const history = (await store().get("chat", { type: "json" })) || [];
   history.push({ role: "user", text, at: new Date().toISOString() });
   await store().setJSON("chat", history.slice(-200)); // 先存使用者的話，方便確認請求有送到
-  const contents = history.slice(-30).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
-  const reply = await gemini(await getPersona(), contents);
+  const contents = history.slice(-12).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
+  const rule = `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。`;
+  const reply = shorten(await gemini((await getPersona()) + rule, contents, 150));
   const msg = { role: "lilith", text: reply, at: new Date().toISOString() };
   history.push(msg);
   await store().setJSON("chat", history.slice(-200));
