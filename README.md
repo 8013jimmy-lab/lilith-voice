@@ -49,3 +49,22 @@ drive.mount('/content/drive')
 ```
 !bash /content/lilith-voice/data.sh
 ```
+
+## 私人網站（Netlify）
+
+網站在 `site/`，API 在 `netlify/functions/api.mjs`，用 Netlify 連 GitHub 部署。
+
+Netlify 環境變數：
+- `SITE_PASSWORD`：進入網站的密碼
+- `INBOX_KEY`：給 Muse 送台詞用的金鑰（跟密碼不同）
+
+Muse 送台詞：打開 `https://你的網站/inbox?key=INBOX_KEY&text=台詞`（台詞要網址編碼）。
+不帶 text 打開，會出現一個輸入框加送出按鈕。
+
+## 網站用的語音伺服器（Colab）
+
+```
+!bash /content/lilith-voice/voice.sh 2>&1 | tee /content/voice.log | grep --line-buffered "==="
+```
+
+跑完會印出「連線碼」，貼到網站的「貼上新的連線碼」。每次重開 Colab 連線碼都會變。

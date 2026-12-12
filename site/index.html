@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Lilith</title>
+<style>
+  :root { --bg:#14121a; --card:#1f1c28; --line:#322d40; --text:#ece9f3; --dim:#9b95ab; --accent:#c9a7ff; --bad:#ff8a8a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif; }
+  main { max-width:680px; margin:0 auto; padding:20px 16px 80px; }
+  h1 { font-size:26px; margin:8px 0 4px; letter-spacing:.02em; }
+  .sub { color:var(--dim); margin:0 0 20px; font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; }
+  textarea, input { width:100%; background:#15131c; color:var(--text); border:1px solid var(--line); border-radius:10px; padding:12px; font:inherit; }
+  textarea { min-height:90px; resize:vertical; }
+  button { background:var(--accent); color:#1a1426; border:0; border-radius:10px; padding:12px 16px; font:600 16px inherit; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--dim); border:1px solid var(--line); font-weight:500; }
+  button:disabled { opacity:.5; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  .row > * { flex:1; }
+  .item { border-top:1px solid var(--line); padding:14px 0; }
+  .item:first-child { border-top:0; padding-top:4px; }
+  .text { white-space:pre-wrap; word-break:break-word; }
+  .meta { color:var(--dim); font-size:12px; margin:4px 0 8px; }
+  .acts { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .acts button { padding:8px 14px; font-size:15px; }
+  audio { width:100%; margin-top:8px; }
+  .msg { font-size:14px; color:var(--dim); margin-top:8px; }
+  .msg.bad { color:var(--bad); }
+  .status { font-size:14px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#666; margin-right:6px; vertical-align:middle; }
+  .dot.on { background:#7ee0a0; } .dot.off { background:var(--bad); }
+  details summary { cursor:pointer; color:var(--dim); font-size:14px; }
+  code { background:#15131c; padding:2px 6px; border-radius:6px; word-break:break-all; font-size:13px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Lilith</h1>
+  <p class="sub">私人語音收件匣，只限自己使用</p>
+
+  <section id="login" class="card">
+    <div>輸入密碼</div>
+    <div class="row"><input id="pw" type="password" autocomplete="current-password"><button id="pwBtn" style="flex:0 0 auto">進入</button></div>
+    <div id="pwMsg" class="msg"></div>
+  </section>
+
+  <div id="app" class="hidden">
+    <section class="card">
+      <div class="status"><span id="vDot" class="dot"></span><span id="vText">語音伺服器：檢查中…</span></div>
+      <details style="margin-top:8px">
+        <summary>貼上新的連線碼（每次開 Colab 都會變）</summary>
+        <div class="row"><input id="code" placeholder="https://xxxx.trycloudflare.com|金鑰"><button id="codeBtn" style="flex:0 0 auto">儲存</button></div>
+        <div id="codeMsg" class="msg"></div>
+      </details>
+    </section>
+
+    <section class="card">
+      <textarea id="newText" placeholder="貼上想讓 Lilith 說的話"></textarea>
+      <div class="row"><button id="addBtn">加入</button><button id="addPlayBtn" class="ghost">加入並播放</button></div>
+    </section>
+
+    <section class="card">
+      <div class="acts" style="justify-content:space-between;margin-bottom:6px"><b>台詞</b><button id="reload" class="ghost">重新整理</button></div>
+      <div id="list"></div>
+    </section>
+
+    <details class="card">
+      <summary>給 Muse 的送台詞網址</summary>
+      <p class="msg">把這段格式交給 Muse，把「台詞」換成內容（要做網址編碼）：</p>
+      <code id="inboxUrl"></code>
+    </details>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+let password = store.get("lilith_pw") || "";
+let voice = {};
+const audioCache = new Map();
+
+async function api(path, opts = {}) {
+  const r = await fetch("/api/" + path, { ...opts, headers: { "content-type": "application/json", "x-password": password, ...(opts.headers || {}) } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ("錯誤 " + r.status));
+  return d;
+}
+
+async function login(pw) {
+  password = pw;
+  try {
+    await api("login");
+    store.set("lilith_pw", pw);
+    $("login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    $("inboxUrl").textContent = location.origin + "/inbox?key=你的INBOX_KEY&text=台詞";
+    await Promise.all([loadVoice(), loadList()]);
+  } catch (e) {
+    store.del("lilith_pw");
+    $("pwMsg").textContent = e.message;
+    $("pwMsg").className = "msg bad";
+  }
+}
+
+async function loadVoice() {
+  voice = await api("voice");
+  if (!voice.url) { setVoice(false, "語音伺服器：還沒設定連線碼"); return; }
+  try {
+    const r = await fetch(voice.url + "/health", { signal: AbortSignal.timeout(8000) });
+    setVoice(r.ok, r.ok ? "語音伺服器：連線中" : "語音伺服器：沒有回應");
+  } catch { setVoice(false, "語音伺服器：離線（Colab 可能關了，或要貼新的連線碼）"); }
+}
+function setVoice(on, text) { $("vDot").className = "dot " + (on ? "on" : "off"); $("vText").textContent = text; }
+
+async function loadList() {
+  const items = await api("items");
+  const list = $("list");
+  list.innerHTML = "";
+  if (!items.length) { list.innerHTML = '<div class="msg">還沒有台詞</div>'; return; }
+  for (const it of items) list.appendChild(renderItem(it));
+}
+
+function renderItem(it) {
+  const el = document.createElement("div");
+  el.className = "item";
+  el.innerHTML = `<div class="text"></div><div class="meta"></div>
+    <div class="acts"><button class="play">▶ 生成並播放</button><a class="dl hidden" download="lilith.wav"><button class="ghost">下載</button></a><button class="ghost del">刪除</button></div>
+    <div class="msg"></div><audio class="hidden" controls></audio>`;
+  el.querySelector(".text").textContent = it.text;
+  el.querySelector(".meta").textContent = new Date(it.at).toLocaleString("zh-TW") + (it.from === "inbox" ? " · 來自收件匣" : "");
+  el.querySelector(".play").onclick = () => play(it, el);
+  el.querySelector(".del").onclick = async () => { if (!confirm("刪除這句？")) return; await api("items?id=" + encodeURIComponent(it.id), { method: "DELETE" }); el.remove(); };
+  return el;
+}
+
+async function play(it, el) {
+  const btn = el.querySelector(".play"), msg = el.querySelector(".msg"), audio = el.querySelector("audio"), dl = el.querySelector(".dl");
+  if (!voice.url) { msg.textContent = "請先貼上連線碼"; msg.className = "msg bad"; return; }
+  let url = audioCache.get(it.id);
+  if (!url) {
+    btn.disabled = true; msg.className = "msg"; msg.textContent = "Lilith 正在說…（可能要等十幾秒）";
+    try {
+      const r = await fetch(voice.url + "/tts?text=" + encodeURIComponent(it.text), { headers: { "x-key": voice.key } });
+      if (!r.ok) throw new Error("語音伺服器錯誤 " + r.status + "：" + (await r.text()).slice(0, 200));
+      url = URL.createObjectURL(await r.blob());
+      audioCache.set(it.id, url);
+      msg.textContent = "";
+    } catch (e) {
+      msg.textContent = e.message.includes("Failed to fetch") ? "連不到語音伺服器，Colab 可能關了" : e.message;
+      msg.className = "msg bad"; btn.disabled = false; return;
+    }
+    btn.disabled = false;
+  }
+  audio.src = url; audio.classList.remove("hidden"); dl.href = url; dl.classList.remove("hidden");
+  audio.play().catch(() => {});
+}
+
+$("pwBtn").onclick = () => login($("pw").value);
+$("pw").onkeydown = (e) => { if (e.key === "Enter") login($("pw").value); };
+$("reload").onclick = () => { loadList(); loadVoice(); };
+$("codeBtn").onclick = async () => {
+  try { voice = await api("voice", { method: "POST", body: JSON.stringify({ code: $("code").value }) }); $("codeMsg").textContent = "已儲存"; $("codeMsg").className = "msg"; $("code").value = ""; loadVoice(); }
+  catch (e) { $("codeMsg").textContent = e.message; $("codeMsg").className = "msg bad"; }
+};
+async function add(andPlay) {
+  const text = $("newText").value.trim();
+  if (!text) return;
+  const it = await api("items", { method: "POST", body: JSON.stringify({ text }) });
+  $("newText").value = "";
+  const el = renderItem(it);
+  const list = $("list");
+  if (list.querySelector(".msg") && !list.querySelector(".item")) list.innerHTML = "";
+  list.prepend(el);
+  if (andPlay) play(it, el);
+}
+$("addBtn").onclick = () => add(false);
+$("addPlayBtn").onclick = () => add(true);
+
+if (password) login(password);
+</script>
+</body>
+</html>

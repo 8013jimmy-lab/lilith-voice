@@ -1,0 +1,77 @@
+#!/bin/bash
+# 給網站用的 Lilith 語音伺服器（Colab）
+# 用法（先連接雲端硬碟）：!bash /content/lilith-voice/voice.sh 2>&1 | tee /content/voice.log | grep --line-buffered "==="
+# 跑完會印出「連線碼」，貼到網站上即可
+
+cd /content
+echo "=== 1/6 檢查 GPU ==="
+nvidia-smi -L || echo "=== 警告：沒有 GPU，請把執行階段改成 T4 ==="
+D=/content/drive/MyDrive/lilith_models
+[ -d $D ] || { echo "=== 錯誤：找不到 雲端硬碟/lilith_models，請先連接雲端硬碟 ==="; exit 1; }
+
+echo "=== 2/6 安裝環境（約 10-15 分鐘）==="
+[ -d /opt/conda ] || { wget -q https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh -O /content/mf.sh && bash /content/mf.sh -b -p /opt/conda; }
+source /opt/conda/bin/activate
+[ -d /opt/conda/envs/gsv ] || conda create -y -q -n gsv "python=3.10.*=*_cpython"
+echo "python 3.10.* *_cpython" > /opt/conda/envs/gsv/conda-meta/pinned
+conda activate gsv
+E=/opt/conda/envs/gsv
+if [ ! -f /content/.gsv_installed ]; then
+  [ -d /content/GPT-SoVITS ] || git clone -q --depth 1 https://github.com/RVC-Boss/GPT-SoVITS.git /content/GPT-SoVITS
+  cd /content/GPT-SoVITS
+  sed -i '/opencc/d;/^torchaudio/d' requirements.txt
+  bash install.sh --device CU126 --source HF
+  pip install -q "opencc==1.1.6" "fastapi==0.115.6" "starlette<0.42" resampy uvicorn
+  pip uninstall -y -q torchaudio
+  pip install -q torchaudio --index-url https://download.pytorch.org/whl/cu126
+  touch /content/.gsv_installed
+fi
+export LD_LIBRARY_PATH=$E/lib:$LD_LIBRARY_PATH MPLBACKEND=Agg
+
+echo "=== 3/6 準備參考音檔 ==="
+REF_WAV=/content/drive/MyDrive/lilith_ref.wav
+REF_TXT=/content/drive/MyDrive/lilith_ref.txt
+if [ ! -f $REF_WAV ] || [ ! -f $REF_TXT ]; then
+  PY=$E/bin/python bash /content/lilith-voice/data.sh
+  $E/bin/python - <<'EOF'
+import shutil, soundfile as sf
+rows = [l.strip().split('|') for l in open('/content/lilith/transcript.list', encoding='utf-8')]
+for r in rows:
+    if len(r) < 2 or not r[-1].strip():
+        continue
+    n = r[0].split('/')[-1]
+    p = '/content/lilith/Voice_cut/' + n
+    try:
+        d = sf.info(p).duration
+    except Exception:
+        continue
+    if 4 <= d <= 8:
+        shutil.copy(p, '/content/drive/MyDrive/lilith_ref.wav')
+        open('/content/drive/MyDrive/lilith_ref.txt', 'w', encoding='utf-8').write(r[-1].strip())
+        print('=== 參考台詞：', r[-1].strip(), '===')
+        break
+EOF
+fi
+echo "=== 參考台詞：$(cat $REF_TXT) ==="
+
+echo "=== 4/6 啟動 GPT-SoVITS API ==="
+cd /content/GPT-SoVITS
+pkill -f api_v2.py; pkill -f lilith_api; sleep 2
+setsid nohup python api_v2.py -a 127.0.0.1 -p 9880 -c GPT_SoVITS/configs/tts_infer.yaml > /content/api_v2.log 2>&1 < /dev/null &
+for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:9880/docs && break; sleep 5; done
+G=$(ls -v $D/GPT_weights_v2Pro/*.ckpt | tail -1)
+S=$(ls -v $D/SoVITS_weights_v2Pro/*.pth | tail -1)
+curl -s -G http://127.0.0.1:9880/set_gpt_weights --data-urlencode "weights_path=$G" > /dev/null
+curl -s -G http://127.0.0.1:9880/set_sovits_weights --data-urlencode "weights_path=$S" > /dev/null
+echo "=== 模型：$(basename "$G") / $(basename "$S") ==="
+
+echo "=== 5/6 啟動網站用的語音伺服器 ==="
+VOICE_KEY=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+VOICE_KEY=$VOICE_KEY REF_WAV=$REF_WAV REF_TXT=$REF_TXT setsid nohup python -m uvicorn lilith_api:app --app-dir /content/lilith-voice/voice --host 0.0.0.0 --port 9890 > /content/lilith_api.log 2>&1 < /dev/null &
+sleep 5
+echo "=== 語音伺服器狀態碼: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9890/health) ==="
+
+echo "=== 6/6 建立連結 ==="
+bash /content/lilith-voice/tunnel.sh 9890 > /dev/null
+U=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /content/cf_9890.log | head -1)
+echo "=== 連線碼（整行複製，貼到網站）: $U|$VOICE_KEY ==="

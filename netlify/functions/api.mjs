@@ -1,0 +1,97 @@
+// Lilith 收件匣與設定 API
+// 環境變數：SITE_PASSWORD（網站密碼）、INBOX_KEY（給 Muse 送台詞用的金鑰）
+import { getStore } from "@netlify/blobs";
+
+const store = () => getStore("lilith");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const json = (d, status = 200) => new Response(JSON.stringify(d), { status, headers: { "content-type": "application/json; charset=utf-8" } });
+const page = (body, status = 200) =>
+  new Response(
+    `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lilith 收件匣</title><body style="font:18px system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 20px;background:#14121a;color:#eee">${body}</body></html>`,
+    { status, headers: { "content-type": "text/html; charset=utf-8" } }
+  );
+
+async function getItems() {
+  return (await store().get("items", { type: "json" })) || [];
+}
+async function saveItems(items) {
+  await store().setJSON("items", items.slice(0, 500));
+}
+async function addItem(text, from) {
+  text = String(text || "").trim().slice(0, 2000);
+  if (!text) return null;
+  const items = await getItems();
+  const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text, from, at: new Date().toISOString() };
+  items.unshift(item);
+  await saveItems(items);
+  return item;
+}
+
+async function inbox(req, url) {
+  let key = url.searchParams.get("key");
+  let text = url.searchParams.get("text");
+  if (req.method === "POST") {
+    const f = await req.formData();
+    key = f.get("key") ?? key;
+    text = f.get("text") ?? text;
+  }
+  const want = process.env.INBOX_KEY;
+  if (!want || key !== want) return page("<h2>❌ 金鑰不對</h2>", 403);
+  if (!text || !String(text).trim()) {
+    return page(`<h2>送台詞給 Lilith</h2>
+<form method="post" action="/inbox">
+<input type="hidden" name="key" value="${esc(key)}">
+<textarea id="text" name="text" rows="6" style="width:100%;font-size:18px;padding:10px" placeholder="在這裡輸入台詞"></textarea>
+<button id="send" type="submit" style="margin-top:12px;width:100%;padding:16px;font-size:20px">送出</button>
+</form>`);
+  }
+  await addItem(text, "inbox");
+  return page(`<h2 id="done">✅ 已收到台詞</h2><p>${esc(String(text).slice(0, 200))}</p>`);
+}
+
+export default async (req) => {
+  const url = new URL(req.url);
+  if (url.pathname === "/inbox") return inbox(req, url);
+
+  const pw = process.env.SITE_PASSWORD;
+  if (!pw || req.headers.get("x-password") !== pw) return json({ error: "密碼錯誤" }, 401);
+
+  const route = url.pathname.replace(/^\/api\/?/, "");
+  try {
+    if (route === "login") return json({ ok: true });
+
+    if (route === "items") {
+      if (req.method === "GET") return json(await getItems());
+      if (req.method === "POST") {
+        const { text } = await req.json();
+        const item = await addItem(text, "manual");
+        return item ? json(item) : json({ error: "沒有文字" }, 400);
+      }
+      if (req.method === "DELETE") {
+        const id = url.searchParams.get("id");
+        await saveItems((await getItems()).filter((i) => i.id !== id));
+        return json({ ok: true });
+      }
+    }
+
+    if (route === "voice") {
+      if (req.method === "GET") return json((await store().get("voice", { type: "json" })) || {});
+      if (req.method === "POST") {
+        const { code } = await req.json();
+        const [u, k] = String(code || "").trim().split("|");
+        if (!/^https:\/\//.test(u || "") || !k) return json({ error: "連線碼格式不對" }, 400);
+        const voice = { url: u.replace(/\/+$/, ""), key: k, at: new Date().toISOString() };
+        await store().setJSON("voice", voice);
+        return json(voice);
+      }
+    }
+
+    if (route === "info") return json({ inboxKeySet: !!process.env.INBOX_KEY });
+
+    return json({ error: "找不到" }, 404);
+  } catch (e) {
+    return json({ error: String(e?.message || e) }, 500);
+  }
+};
+
+export const config = { path: ["/inbox", "/api/*"] };
