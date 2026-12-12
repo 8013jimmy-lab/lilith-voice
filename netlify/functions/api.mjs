@@ -109,15 +109,28 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
   }
   while (messages.length && messages[0].role !== "user") messages.shift();
   if (!messages.length) throw new Error("沒有文字");
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    signal: AbortSignal.timeout(opts.timeout || 8000),
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({ model, max_tokens: maxTokens, system: systemText, messages, ...(opts.tools ? { tools: opts.tools } : {}) }),
-  });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error("Claude 錯誤：" + (d.error?.message || r.status));
-  const blocks = d.content || [];
+  const signal = AbortSignal.timeout(opts.timeout || 8000);
+  const blocks = [];
+  let d = {};
+  // 搜尋時 Claude 可能先暫停（pause_turn），要把結果送回去讓她繼續，最多 3 輪
+  for (let round = 0; round < 3; round++) {
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      signal,
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model, max_tokens: maxTokens, system: systemText, messages, ...(opts.tools ? { tools: opts.tools } : {}) }),
+    });
+    d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error("Claude 錯誤：" + (d.error?.message || r.status));
+    blocks.push(...(d.content || []));
+    const hasText = (d.content || []).some((b) => b.type === "text" && b.text.trim());
+    const hasAction = (d.content || []).some((b) => b.type === "tool_use");
+    if (d.stop_reason !== "pause_turn" && (hasText || hasAction || !opts.tools)) break;
+    // 還沒說話（只搜尋完）：把這輪內容接回去，請她接著回答
+    messages.push({ role: "assistant", content: d.content || [] });
+    if (d.stop_reason !== "pause_turn") messages.push({ role: "user", content: "（請根據剛剛查到的結果，用一兩句話回答我。）" });
+  }
+  if (opts.debug) console.log("claude stop_reason:", d.stop_reason, "blocks:", blocks.map((b) => b.type).join(","));
   const reply = blocks.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
   if (opts.rich) {
     // 工具版：回傳文字、要在 iPhone 上做的動作、搜尋到的連結
@@ -131,7 +144,7 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
     for (const b of blocks)
       if (b.type === "web_search_tool_result" && Array.isArray(b.content)) for (const x of b.content) addLink(x.url, x.title);
     const searched = blocks.some((b) => b.type === "server_tool_use");
-    if (!reply && !actions.length) throw new Error("Claude 沒有回覆");
+    if (!reply && !actions.length) throw new Error(`Claude 沒有回覆（${d.stop_reason || "?"}：${blocks.map((b) => b.type).join(",") || "空"}）`);
     return { text: reply, actions, links: searched ? links : [], searched };
   }
   if (!reply) throw new Error("Claude 沒有回覆");
@@ -245,7 +258,7 @@ async function chat(text) {
 【工具】
 - 他問到現在的資訊（地點、店家、營業時間、價格、交通、天氣、新聞、網址）時，一定要用 web_search 查，不要憑記憶回答；說出來的話不要念網址，連結會另外顯示給他。查完一樣用一兩句話回答。
 - 他要你提醒、排行程、設鬧鐘、傳訊息時，呼叫對應的工具（reminder / event / alarm / message），時間換算成台北時間的絕對時間；同時用一句話告訴他你做了什麼。沒被要求就不要用這些工具。`;
-        const rich = await claude(system + toolRule, contents, 600, { timeout: 25000, rich: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS] });
+        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS] });
         reply = rich.text;
         extra = { actions: rich.actions, links: rich.links };
         if (!reply && rich.actions.length) reply = EN ? "Okay, done." : "好，幫你弄好了。";
