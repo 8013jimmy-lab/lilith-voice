@@ -95,6 +95,7 @@ async function chat(text) {
   if (!text) throw new Error("沒有文字");
   const history = (await store().get("chat", { type: "json" })) || [];
   history.push({ role: "user", text, at: new Date().toISOString() });
+  await store().setJSON("chat", history.slice(-200)); // 先存使用者的話，方便確認請求有送到
   const contents = history.slice(-30).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
   const reply = await gemini(await getPersona(), contents);
   const msg = { role: "lilith", text: reply, at: new Date().toISOString() };
