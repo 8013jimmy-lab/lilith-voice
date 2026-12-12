@@ -1,6 +1,6 @@
 // Lilith 收件匣與設定 API
 // 環境變數：SITE_PASSWORD（網站密碼）、INBOX_KEY（給 Muse 送台詞用的金鑰）
-//           GEMINI_API_KEY（聊天用）、GEMINI_MODEL（選填，預設 gemini-flash-latest）
+//           GEMINI_API_KEY（聊天用）、GEMINI_MODEL（選填，預設 gemini-3.5-flash-lite）
 import { getStore } from "@netlify/blobs";
 
 const store = () => getStore("lilith");
@@ -69,7 +69,7 @@ async function getPersona() {
 async function gemini(systemText, contents, maxTokens = 800) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("還沒設定 GEMINI_API_KEY");
-  const model = process.env.GEMINI_MODEL || "gemini-flash-latest";
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const call = (thinking) =>
     fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
