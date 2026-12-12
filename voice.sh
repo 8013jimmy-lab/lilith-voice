@@ -9,13 +9,21 @@ nvidia-smi -L || echo "=== 警告：沒有 GPU，請把執行階段改成 T4 ===
 D=/content/drive/MyDrive/lilith_models
 [ -d $D ] || { echo "=== 錯誤：找不到 雲端硬碟/lilith_models，請先連接雲端硬碟 ==="; exit 1; }
 
-echo "=== 2/6 安裝環境（約 10-15 分鐘）==="
+CACHE_DIR=/content/drive/MyDrive/lilith_cache
+CACHE=$CACHE_DIR/gsv_env.tar
+if [ ! -f /content/.gsv_installed ] && [ -f $CACHE ] && [ "$REBUILD" != "1" ]; then
+  echo "=== 2/6 從雲端硬碟還原環境（快速啟動，約 3-8 分鐘）==="
+  cp $CACHE /content/gsv_env.tar && tar -xf /content/gsv_env.tar -C / && rm -f /content/gsv_env.tar
+  [ -x /opt/conda/envs/gsv/bin/python ] && [ -d /content/GPT-SoVITS ] && touch /content/.gsv_installed || echo "=== 還原失敗，改成完整安裝 ==="
+fi
+[ -f /content/.gsv_installed ] || echo "=== 2/6 安裝環境（約 10-15 分鐘）==="
 [ -d /opt/conda ] || { wget -q https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh -O /content/mf.sh && bash /content/mf.sh -b -p /opt/conda; }
 source /opt/conda/bin/activate
 [ -d /opt/conda/envs/gsv ] || conda create -y -q -n gsv "python=3.10.*=*_cpython"
 echo "python 3.10.* *_cpython" > /opt/conda/envs/gsv/conda-meta/pinned
 conda activate gsv
 E=/opt/conda/envs/gsv
+NEED_CACHE=0
 if [ ! -f /content/.gsv_installed ]; then
   [ -d /content/GPT-SoVITS ] || git clone -q --depth 1 https://github.com/RVC-Boss/GPT-SoVITS.git /content/GPT-SoVITS
   cd /content/GPT-SoVITS
@@ -25,6 +33,7 @@ if [ ! -f /content/.gsv_installed ]; then
   pip uninstall -y -q torchaudio
   pip install -q torchaudio --index-url https://download.pytorch.org/whl/cu126
   touch /content/.gsv_installed
+  NEED_CACHE=1
 fi
 export LD_LIBRARY_PATH=$E/lib:$LD_LIBRARY_PATH MPLBACKEND=Agg
 
@@ -75,3 +84,10 @@ echo "=== 6/6 建立連結 ==="
 bash /content/lilith-voice/tunnel.sh 9890 > /dev/null
 U=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /content/cf_9890.log | head -1)
 echo "=== 連線碼（整行複製，貼到網站）: $U|$VOICE_KEY ==="
+
+# 第一次完整安裝後，把環境打包存到雲端硬碟，下次快速啟動（在背景進行，不影響使用）
+if [ "$NEED_CACHE" = "1" ] && { [ ! -f $CACHE ] || [ "$REBUILD" = "1" ]; }; then
+  echo "=== 背景打包環境到雲端硬碟（約 10 分鐘，這段時間 Colab 先不要關）==="
+  mkdir -p $CACHE_DIR
+  setsid nohup bash -c "conda clean -y -q -a >/dev/null 2>&1; rm -rf /root/.cache/pip; tar -cf /content/gsv_env.tar --exclude=content/GPT-SoVITS/logs -C / opt/conda content/GPT-SoVITS && cp /content/gsv_env.tar $CACHE.tmp && mv $CACHE.tmp $CACHE && rm -f /content/gsv_env.tar && echo done > /content/cache_done" > /content/cache.log 2>&1 < /dev/null &
+fi

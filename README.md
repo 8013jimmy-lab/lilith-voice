@@ -87,3 +87,8 @@ Body:   { "event": "ally_down", "detail": "隊友倒地，在東北方 12 公尺
 
 拿到 voice 時：`GET {voice.url}/tts?text=<encodeURIComponent(text)>`，header `x-key: {voice.key}`，回傳 audio/wav，直接播放。
 voice 為 null（Colab 沒開）時只顯示文字。CORS 已開放。
+
+### 快速啟動
+第一次跑 `voice.sh` 完整安裝後，會在背景把環境打包到 `雲端硬碟/lilith_cache/gsv_env.tar`（約 10 分鐘，期間 Colab 不要關；完成時會出現 `/content/cache_done`）。
+之後每次跑 `voice.sh` 會直接從雲端硬碟還原，約 3-8 分鐘就能用。
+要重新完整安裝並更新打包：`!REBUILD=1 bash /content/lilith-voice/voice.sh ...`
