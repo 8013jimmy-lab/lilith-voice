@@ -1,5 +1,6 @@
 // Lilith 收件匣與設定 API
 // 環境變數：SITE_PASSWORD（網站密碼）、INBOX_KEY（給 Muse 送台詞用的金鑰）
+//           GEMINI_API_KEY（聊天用）、GEMINI_MODEL（選填，預設 gemini-flash-latest）
 import { getStore } from "@netlify/blobs";
 
 const store = () => getStore("lilith");
@@ -25,6 +26,44 @@ async function addItem(text, from) {
   items.unshift(item);
   await saveItems(items);
   return item;
+}
+
+const DEFAULT_PERSONA = `你是莉莉絲（Lilith），正在和使用者聊天。
+- 一直用莉莉絲的身分和口吻說話，不要說自己是 AI 或語言模型。
+- 用繁體中文回答。
+- 你的每句話都會被念出來，所以只寫要說出口的台詞：不要動作描述、括號旁白、表情符號或條列。
+- 回覆簡短自然，通常一到三句。`;
+
+async function getPersona() {
+  return (await store().get("persona", { type: "json" }))?.text || DEFAULT_PERSONA;
+}
+
+async function chat(text) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("還沒設定 GEMINI_API_KEY");
+  text = String(text || "").trim().slice(0, 2000);
+  if (!text) throw new Error("沒有文字");
+  const history = (await store().get("chat", { type: "json" })) || [];
+  history.push({ role: "user", text, at: new Date().toISOString() });
+  const contents = history.slice(-30).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
+  const model = process.env.GEMINI_MODEL || "gemini-flash-latest";
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: await getPersona() }] },
+      contents,
+      generationConfig: { maxOutputTokens: 400 },
+    }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("Gemini 錯誤：" + (d.error?.message || r.status));
+  const reply = (d.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
+  if (!reply) throw new Error("Gemini 沒有回覆（可能被安全過濾擋下）");
+  const msg = { role: "lilith", text: reply, at: new Date().toISOString() };
+  history.push(msg);
+  await store().setJSON("chat", history.slice(-200));
+  return msg;
 }
 
 async function inbox(req, url) {
@@ -83,6 +122,27 @@ export default async (req) => {
         const voice = { url: u.replace(/\/+$/, ""), key: k, at: new Date().toISOString() };
         await store().setJSON("voice", voice);
         return json(voice);
+      }
+    }
+
+    if (route === "chat") {
+      if (req.method === "GET") return json((await store().get("chat", { type: "json" })) || []);
+      if (req.method === "POST") {
+        const { text } = await req.json();
+        return json(await chat(text));
+      }
+      if (req.method === "DELETE") {
+        await store().setJSON("chat", []);
+        return json({ ok: true });
+      }
+    }
+
+    if (route === "persona") {
+      if (req.method === "GET") return json({ text: await getPersona() });
+      if (req.method === "POST") {
+        const { text } = await req.json();
+        await store().setJSON("persona", { text: String(text || "").trim().slice(0, 20000) });
+        return json({ ok: true });
       }
     }
 

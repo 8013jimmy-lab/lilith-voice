@@ -35,6 +35,14 @@
   details summary { cursor:pointer; color:var(--dim); font-size:14px; }
   code { background:#15131c; padding:2px 6px; border-radius:6px; word-break:break-all; font-size:13px; }
   .hidden { display:none; }
+  #chatLog { max-height:55vh; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:4px 0 10px; }
+  .bubble { max-width:85%; padding:10px 14px; border-radius:16px; white-space:pre-wrap; word-break:break-word; }
+  .bubble.me { align-self:flex-end; background:#3a3150; border-bottom-right-radius:4px; }
+  .bubble.lilith { align-self:flex-start; background:#15131c; border:1px solid var(--line); border-bottom-left-radius:4px; }
+  .bubble .bacts { margin-top:6px; display:flex; gap:6px; }
+  .bubble .bacts button { padding:4px 10px; font-size:13px; }
+  .switch { display:flex; align-items:center; gap:6px; color:var(--dim); font-size:14px; }
+  .switch input { width:auto; }
 </style>
 </head>
 <body>
@@ -59,14 +67,31 @@
     </section>
 
     <section class="card">
-      <textarea id="newText" placeholder="貼上想讓 Lilith 說的話"></textarea>
-      <div class="row"><button id="addBtn">加入</button><button id="addPlayBtn" class="ghost">加入並播放</button></div>
+      <div class="acts" style="justify-content:space-between;margin-bottom:6px">
+        <b>和 Lilith 聊天</b>
+        <label class="switch"><input id="autoSpeak" type="checkbox" checked>自動念出來</label>
+      </div>
+      <div id="chatLog"></div>
+      <div class="row"><textarea id="chatInput" style="min-height:52px" placeholder="跟 Lilith 說話…"></textarea></div>
+      <div class="row"><button id="chatSend">送出</button><button id="chatClear" class="ghost" style="flex:0 0 auto">清除對話</button></div>
+      <div id="chatMsg" class="msg"></div>
+      <details style="margin-top:10px">
+        <summary>Lilith 的角色設定</summary>
+        <textarea id="persona" style="min-height:200px;margin-top:8px"></textarea>
+        <div class="row"><button id="personaSave">儲存設定</button></div>
+        <div id="personaMsg" class="msg"></div>
+      </details>
     </section>
 
-    <section class="card">
-      <div class="acts" style="justify-content:space-between;margin-bottom:6px"><b>台詞</b><button id="reload" class="ghost">重新整理</button></div>
+    <details class="card">
+      <summary>台詞收件匣</summary>
+      <div style="margin-top:10px">
+      <textarea id="newText" placeholder="貼上想讓 Lilith 說的話"></textarea>
+      <div class="row"><button id="addBtn">加入</button><button id="addPlayBtn" class="ghost">加入並播放</button></div>
+      <div class="acts" style="justify-content:space-between;margin:16px 0 6px"><b>台詞</b><button id="reload" class="ghost">重新整理</button></div>
       <div id="list"></div>
-    </section>
+      </div>
+    </details>
 
     <details class="card">
       <summary>給 Muse 的送台詞網址</summary>
@@ -102,7 +127,7 @@ async function login(pw) {
     $("login").classList.add("hidden");
     $("app").classList.remove("hidden");
     $("inboxUrl").textContent = location.origin + "/inbox?key=你的INBOX_KEY&text=台詞";
-    await Promise.all([loadVoice(), loadList()]);
+    await Promise.all([loadVoice(), loadList(), loadChat(), loadPersona()]);
   } catch (e) {
     store.del("lilith_pw");
     $("pwMsg").textContent = e.message;
@@ -141,6 +166,15 @@ function renderItem(it) {
   return el;
 }
 
+async function speak(text) {
+  if (!voice.url) throw new Error("請先貼上連線碼");
+  let r;
+  try { r = await fetch(voice.url + "/tts?text=" + encodeURIComponent(text), { headers: { "x-key": voice.key } }); }
+  catch { throw new Error("連不到語音伺服器，Colab 可能關了"); }
+  if (!r.ok) throw new Error("語音伺服器錯誤 " + r.status + "：" + (await r.text()).slice(0, 200));
+  return URL.createObjectURL(await r.blob());
+}
+
 async function play(it, el) {
   const btn = el.querySelector(".play"), msg = el.querySelector(".msg"), audio = el.querySelector("audio"), dl = el.querySelector(".dl");
   if (!voice.url) { msg.textContent = "請先貼上連線碼"; msg.className = "msg bad"; return; }
@@ -148,14 +182,11 @@ async function play(it, el) {
   if (!url) {
     btn.disabled = true; msg.className = "msg"; msg.textContent = "Lilith 正在說…（可能要等十幾秒）";
     try {
-      const r = await fetch(voice.url + "/tts?text=" + encodeURIComponent(it.text), { headers: { "x-key": voice.key } });
-      if (!r.ok) throw new Error("語音伺服器錯誤 " + r.status + "：" + (await r.text()).slice(0, 200));
-      url = URL.createObjectURL(await r.blob());
+      url = await speak(it.text);
       audioCache.set(it.id, url);
       msg.textContent = "";
     } catch (e) {
-      msg.textContent = e.message.includes("Failed to fetch") ? "連不到語音伺服器，Colab 可能關了" : e.message;
-      msg.className = "msg bad"; btn.disabled = false; return;
+      msg.textContent = e.message; msg.className = "msg bad"; btn.disabled = false; return;
     }
     btn.disabled = false;
   }
@@ -183,6 +214,64 @@ async function add(andPlay) {
 }
 $("addBtn").onclick = () => add(false);
 $("addPlayBtn").onclick = () => add(true);
+
+const player = new Audio();
+function bubble(m) {
+  const b = document.createElement("div");
+  b.className = "bubble " + (m.role === "user" ? "me" : "lilith");
+  b.textContent = m.text;
+  if (m.role !== "user") {
+    const acts = document.createElement("div");
+    acts.className = "bacts";
+    const btn = document.createElement("button");
+    btn.className = "ghost"; btn.textContent = "▶ 念出來";
+    btn.onclick = () => speakBubble(m.text, btn);
+    acts.appendChild(btn); b.appendChild(acts);
+  }
+  $("chatLog").appendChild(b);
+  $("chatLog").scrollTop = $("chatLog").scrollHeight;
+  return b;
+}
+async function speakBubble(text, btn) {
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "生成中…";
+  try {
+    let url = audioCache.get("c:" + text);
+    if (!url) { url = await speak(text); audioCache.set("c:" + text, url); }
+    player.src = url; await player.play().catch(() => {});
+    btn.textContent = old;
+  } catch (e) { btn.textContent = old; $("chatMsg").textContent = e.message; $("chatMsg").className = "msg bad"; }
+  btn.disabled = false;
+}
+async function loadChat() {
+  const h = await api("chat");
+  $("chatLog").innerHTML = "";
+  h.forEach(bubble);
+}
+async function loadPersona() { $("persona").value = (await api("persona")).text; }
+async function sendChat() {
+  const text = $("chatInput").value.trim();
+  if (!text) return;
+  $("chatInput").value = "";
+  $("chatMsg").textContent = ""; $("chatMsg").className = "msg";
+  bubble({ role: "user", text });
+  const wait = bubble({ role: "user", text: "…" }); wait.className = "bubble lilith";
+  $("chatSend").disabled = true;
+  try {
+    const m = await api("chat", { method: "POST", body: JSON.stringify({ text }) });
+    wait.remove();
+    const b = bubble(m);
+    if ($("autoSpeak").checked && voice.url) speakBubble(m.text, b.querySelector("button"));
+  } catch (e) { wait.remove(); $("chatMsg").textContent = e.message; $("chatMsg").className = "msg bad"; }
+  $("chatSend").disabled = false;
+}
+$("chatSend").onclick = sendChat;
+$("chatInput").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); } };
+$("chatClear").onclick = async () => { if (!confirm("清除所有對話？")) return; await api("chat", { method: "DELETE" }); $("chatLog").innerHTML = ""; };
+$("personaSave").onclick = async () => {
+  try { await api("persona", { method: "POST", body: JSON.stringify({ text: $("persona").value }) }); $("personaMsg").textContent = "已儲存，下一句開始生效"; $("personaMsg").className = "msg"; }
+  catch (e) { $("personaMsg").textContent = e.message; $("personaMsg").className = "msg bad"; }
+};
 
 if (password) login(password);
 </script>

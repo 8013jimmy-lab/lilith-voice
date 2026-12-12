@@ -57,6 +57,8 @@ drive.mount('/content/drive')
 Netlify 環境變數：
 - `SITE_PASSWORD`：進入網站的密碼
 - `INBOX_KEY`：給 Muse 送台詞用的金鑰（跟密碼不同）
+- `GEMINI_API_KEY`：聊天用的 Gemini 金鑰（Google AI Studio 申請）
+- `GEMINI_MODEL`：選填，預設 `gemini-flash-latest`
 
 Muse 送台詞：打開 `https://你的網站/inbox?key=INBOX_KEY&text=台詞`（台詞要網址編碼）。
 不帶 text 打開，會出現一個輸入框加送出按鈕。
