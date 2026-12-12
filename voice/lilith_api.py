@@ -39,7 +39,8 @@ def scale_wav(data, vol):
         loud = np.abs(a) > 0.02  # 只看有聲音的部分，不算停頓
         rms = float(np.sqrt(np.mean(a[loud] ** 2))) if loud.any() else 0.0
         if rms > 1e-4:
-            a = a * (0.1 / rms)  # 目標大約 -20 dBFS
+            # 目標大約 -20 dBFS，但最多只放大 2 倍，避免把雜音放得很大聲
+            a = a * min(2.0, max(0.25, 0.1 / rms))
         a = a * vol
         peak = float(np.max(np.abs(a))) if a.size else 0.0
         if peak > 0.95:
