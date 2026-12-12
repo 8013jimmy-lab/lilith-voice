@@ -215,7 +215,11 @@ export default async (req) => {
       if (req.method === "GET") return json((await store().get("chat", { type: "json" })) || []);
       if (req.method === "POST") {
         const { text } = await req.json();
-        return json(await chat(text));
+        const msg = await chat(text);
+        // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
+        const v = (await store().get("voice", { type: "json" })) || {};
+        const audio = v.url ? `${v.url}/tts?key=${encodeURIComponent(v.key)}&text=${encodeURIComponent(msg.text)}` : "";
+        return json({ ...msg, audio });
       }
       if (req.method === "DELETE") {
         await store().setJSON("chat", []);
