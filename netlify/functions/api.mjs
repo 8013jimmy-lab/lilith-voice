@@ -144,7 +144,8 @@ async function chat(text) {
   history.push({ role: "user", text, at: new Date().toISOString() });
   await store().setJSON("chat", history.slice(-200)); // 先存使用者的話，方便確認請求有送到
   const contents = history.slice(-12).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
-  const rule = `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。`;
+  const rule = `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。
+【口吻】用台灣人平常聊天的口語，不要書面語、不要播報腔：句子可以不完整，多用「嗯」「喔」「欸」「啦」「吧」這類語氣詞，用台灣用詞（例如「影片」不是「視頻」、「品質」不是「質量」）。`;
   const system = (await getPersona()) + rule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
