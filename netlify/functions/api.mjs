@@ -159,7 +159,7 @@ const ACTION_TOOLS = [
     input_schema: {
       type: "object",
       properties: {
-        title: { type: "string", description: "Short reminder text in the user's language" },
+        title: { type: "string", description: "Short reminder text, in the SAME language he wrote in (繁體中文 if he wrote Chinese), even if you reply in English" },
         when: { type: "string", description: "Local date-time 'YYYY-MM-DD HH:mm' (Asia/Taipei). Omit if no time." },
       },
       required: ["title"],
@@ -171,7 +171,7 @@ const ACTION_TOOLS = [
     input_schema: {
       type: "object",
       properties: {
-        title: { type: "string" },
+        title: { type: "string", description: "Event title in the SAME language he wrote in" },
         when: { type: "string", description: "Start, 'YYYY-MM-DD HH:mm' Asia/Taipei" },
         end: { type: "string", description: "End, 'YYYY-MM-DD HH:mm'. Default one hour after start." },
         location: { type: "string" },
@@ -257,7 +257,7 @@ async function chat(text) {
         const toolRule = `\n\n【現在時間】${taipeiNow()}（台北時間）。
 【工具】
 - 他問到現在的資訊（地點、店家、營業時間、價格、交通、天氣、新聞、網址）時，一定要用 web_search 查，不要憑記憶回答；說出來的話不要念網址，連結會另外顯示給他。查完一樣用一兩句話回答。
-- 他要你提醒、排行程、設鬧鐘、傳訊息時，呼叫對應的工具（reminder / event / alarm / message），時間換算成台北時間的絕對時間；同時用一句話告訴他你做了什麼。沒被要求就不要用這些工具。`;
+- 他要你提醒、排行程、設鬧鐘、傳訊息時，呼叫對應的工具（reminder / event / alarm / message），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。沒被要求就不要用這些工具。`;
         const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS] });
         reply = rich.text;
         extra = { actions: rich.actions, links: rich.links };
