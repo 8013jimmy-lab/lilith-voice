@@ -266,7 +266,7 @@ async function chat(text) {
   const rule = EN
     ? `\n\n【Length】This is a voice chat: reply with one or two short sentences, at most ${REPLY_MAX * 0.7 | 0} words.` + LANG_RULE + CATCH_RULE
     : `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。
-【口吻】用台灣人平常聊天的口語，不要書面語、不要播報腔：句子可以不完整，語氣詞自然用就好，用台灣用詞（例如「影片」不是「視頻」、「品質」不是「質量」）。` + CATCH_RULE;
+【口吻】語氣、用字、開頭照角色設定（設定裡說不用的語氣詞就不要用）；用台灣用詞（例如「影片」不是「視頻」），不要書面語、不要播報腔。` + CATCH_RULE;
   const system = (await getPersona()) + rule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
