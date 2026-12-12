@@ -26,8 +26,7 @@ def volume():
 
 
 def scale_wav(data, vol):
-    if abs(vol - 1.0) < 0.01:
-        return data
+    # 每句先把音量拉到一樣大（避免忽大忽小），再乘上設定的倍率
     try:
         import numpy as np
 
@@ -36,14 +35,38 @@ def scale_wav(data, vol):
             frames = w.readframes(w.getnframes())
         if params.sampwidth != 2:
             return data
-        a = np.frombuffer(frames, dtype=np.int16).astype(np.float32) * vol
+        a = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768
+        loud = np.abs(a) > 0.02  # 只看有聲音的部分，不算停頓
+        rms = float(np.sqrt(np.mean(a[loud] ** 2))) if loud.any() else 0.0
+        if rms > 1e-4:
+            a = a * (0.1 / rms)  # 目標大約 -20 dBFS
+        a = a * vol
+        peak = float(np.max(np.abs(a))) if a.size else 0.0
+        if peak > 0.95:
+            a = a * (0.95 / peak)
         out = io.BytesIO()
         with wave.open(out, "wb") as w:
             w.setparams(params)
-            w.writeframes(np.clip(a, -32768, 32767).astype(np.int16).tobytes())
+            w.writeframes((a * 32767).astype(np.int16).tobytes())
         return out.getvalue()
     except Exception:
         return data
+
+
+_cc = None
+
+
+def to_simplified(text):
+    # 模型是用簡體字台詞訓練的，繁體字有時會念錯，所以先轉成簡體
+    global _cc
+    try:
+        if _cc is None:
+            import opencc
+
+            _cc = opencc.OpenCC("t2s")
+        return _cc.convert(text)
+    except Exception:
+        return text
 
 
 def prompt_text():
@@ -70,7 +93,7 @@ def tts(text: str, request: Request, key: str = ""):
         return Response("沒有文字", status_code=400)
     q = urllib.parse.urlencode(
         dict(
-            text=text,
+            text=to_simplified(text),
             text_lang="zh",
             ref_audio_path=REF_WAV,
             prompt_text=prompt_text(),
@@ -79,6 +102,12 @@ def tts(text: str, request: Request, key: str = ""):
             batch_size=1,
             media_type="wav",
             streaming_mode="false",
+            # 比較穩定、比較不會念錯的取樣設定（可用環境變數調整）
+            top_k=os.environ.get("TTS_TOP_K", "5"),
+            top_p=os.environ.get("TTS_TOP_P", "1"),
+            temperature=os.environ.get("TTS_TEMP", "0.6"),
+            repetition_penalty=os.environ.get("TTS_REP", "1.35"),
+            seed=os.environ.get("TTS_SEED", "42"),
         )
     )
     try:
