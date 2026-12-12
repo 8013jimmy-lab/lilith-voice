@@ -81,8 +81,9 @@ sleep 5
 echo "=== 語音伺服器狀態碼: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9890/health) ==="
 
 echo "=== 6/6 建立連結 ==="
-bash /content/lilith-voice/tunnel.sh 9890 > /dev/null
-U=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /content/cf_9890.log | head -1)
+bash /content/lilith-voice/tunnel.sh 9890 | grep -v "連結（"
+U=$(cat /content/url_9890.txt)
+[ -n "$U" ] || echo "=== 連結建立失敗：過幾分鐘在終端機執行 bash /content/lilith-voice/code.sh ===" 
 echo "=== 連線碼（整行複製，貼到網站）: $U|$VOICE_KEY ==="
 
 # 第一次完整安裝後，把環境打包存到雲端硬碟，下次快速啟動（在背景進行，不影響使用）
