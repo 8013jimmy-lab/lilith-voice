@@ -66,24 +66,18 @@ async function getPersona() {
   return (await store().get("persona", { type: "json" }))?.text || DEFAULT_PERSONA;
 }
 
-async function chat(text) {
+async function gemini(systemText, contents, maxTokens = 800) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("還沒設定 GEMINI_API_KEY");
-  text = String(text || "").trim().slice(0, 2000);
-  if (!text) throw new Error("沒有文字");
-  const history = (await store().get("chat", { type: "json" })) || [];
-  history.push({ role: "user", text, at: new Date().toISOString() });
-  const contents = history.slice(-30).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
   const model = process.env.GEMINI_MODEL || "gemini-flash-latest";
-  const persona = await getPersona();
   const call = (thinking) =>
     fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: persona }] },
+        systemInstruction: { parts: [{ text: systemText }] },
         contents,
-        generationConfig: { maxOutputTokens: 800, ...(thinking ? { thinkingConfig: { thinkingLevel: "minimal" } } : {}) },
+        generationConfig: { maxOutputTokens: maxTokens, ...(thinking ? { thinkingConfig: { thinkingLevel: "minimal" } } : {}) },
       }),
     });
   // 聊天不需要深度思考：先要求最少思考（比較快），模型不支援這個參數就改用預設
@@ -93,10 +87,68 @@ async function chat(text) {
   if (!r.ok) throw new Error("Gemini 錯誤：" + (d.error?.message || r.status));
   const reply = (d.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
   if (!reply) throw new Error("Gemini 沒有回覆（可能被安全過濾擋下）");
+  return reply;
+}
+
+async function chat(text) {
+  text = String(text || "").trim().slice(0, 2000);
+  if (!text) throw new Error("沒有文字");
+  const history = (await store().get("chat", { type: "json" })) || [];
+  history.push({ role: "user", text, at: new Date().toISOString() });
+  const contents = history.slice(-30).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
+  const reply = await gemini(await getPersona(), contents);
   const msg = { role: "lilith", text: reply, at: new Date().toISOString() };
   history.push(msg);
   await store().setJSON("chat", history.slice(-200));
   return msg;
+}
+
+// ===== 遊戲：黑潮撤離 =====
+// POST /game  header x-game-key: GAME_KEY   body { event, detail?, status? }
+// 回傳 { text, voice: { url, key } | null }
+const GAME_CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "POST, OPTIONS",
+  "access-control-allow-headers": "content-type, x-game-key",
+};
+const gameJson = (d, status = 200) => new Response(JSON.stringify(d), { status, headers: { "content-type": "application/json; charset=utf-8", ...GAME_CORS } });
+
+async function rateOk(limitPerMin) {
+  const minute = Math.floor(Date.now() / 60000);
+  const rec = (await store().get("game_rate", { type: "json" })) || {};
+  const n = rec.minute === minute ? rec.n + 1 : 1;
+  await store().setJSON("game_rate", { minute, n });
+  return n <= limitPerMin;
+}
+
+async function game(req) {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: GAME_CORS });
+  if (req.method !== "POST") return gameJson({ error: "只接受 POST" }, 405);
+  const want = process.env.GAME_KEY;
+  if (!want || req.headers.get("x-game-key") !== want) return gameJson({ error: "金鑰不對" }, 403);
+  if (!(await rateOk(Number(process.env.GAME_RATE || 20)))) return gameJson({ error: "太頻繁了，等一下" }, 429);
+  const b = await req.json().catch(() => ({}));
+  const event = String(b.event || "").slice(0, 40);
+  if (!event) return gameJson({ error: "缺少 event" }, 400);
+  const detail = String(b.detail || "").slice(0, 300);
+  const status = String(b.status || "").slice(0, 1500);
+  const recent = (await store().get("game_recent", { type: "json" })) || [];
+  const system = (await getPersona()) + `
+
+【現在的情境】
+你正在和他一起玩他自己做的網頁遊戲《黑潮撤離》，你是他的隊友。遊戲裡發生了事件，你要用莉莉絲的口吻說一句很短的話（大約 5 到 20 個字），像隊友在語音頻道裡隨口說的話。
+- 只回那一句台詞，不要解釋。
+- 不要每次都用同樣的句子，避開最近說過的話。
+- 緊急的時候更短、更直接。`;
+  const prompt = `事件：${event}${detail ? "\n細節：" + detail : ""}${status ? "\n目前狀態：\n" + status : ""}${recent.length ? "\n你最近說過：" + recent.join(" / ") : ""}`;
+  try {
+    const text = (await gemini(system, [{ role: "user", parts: [{ text: prompt }] }], 200)).replace(/\s+/g, " ").slice(0, 120);
+    await store().setJSON("game_recent", [...recent, text].slice(-6));
+    const v = (await store().get("voice", { type: "json" })) || {};
+    return gameJson({ text, voice: v.url ? { url: v.url, key: v.key } : null });
+  } catch (e) {
+    return gameJson({ error: String(e?.message || e) }, 502);
+  }
 }
 
 async function inbox(req, url) {
@@ -124,6 +176,7 @@ async function inbox(req, url) {
 export default async (req) => {
   const url = new URL(req.url);
   if (url.pathname === "/inbox") return inbox(req, url);
+  if (url.pathname === "/game") return game(req);
 
   const pw = process.env.SITE_PASSWORD;
   if (!pw || req.headers.get("x-password") !== pw) return json({ error: "密碼錯誤" }, 401);
@@ -187,4 +240,4 @@ export default async (req) => {
   }
 };
 
-export const config = { path: ["/inbox", "/api/*"] };
+export const config = { path: ["/inbox", "/game", "/api/*"] };

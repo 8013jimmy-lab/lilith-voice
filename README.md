@@ -70,3 +70,20 @@ Muse 送台詞：打開 `https://你的網站/inbox?key=INBOX_KEY&text=台詞`�
 ```
 
 跑完會印出「連線碼」，貼到網站的「貼上新的連線碼」。每次重開 Colab 連線碼都會變。
+
+## 遊戲事件（黑潮撤離）
+
+Netlify 環境變數新增 `GAME_KEY`（給遊戲用的金鑰，勾 secret）。選填 `GAME_RATE`：每分鐘最多幾次，預設 20。
+
+```
+POST https://lilith-assistant.netlify.app/game
+Header: content-type: application/json
+        x-game-key: <GAME_KEY>
+Body:   { "event": "ally_down", "detail": "隊友倒地，在東北方 12 公尺", "status": "<#aia-status 文字，選填>" }
+
+回傳 200: { "text": "莉莉絲的一句話", "voice": { "url": "https://xxx.trycloudflare.com", "key": "..." } 或 null }
+錯誤:    403 金鑰不對 / 429 太頻繁 / 502 Gemini 失敗，內容 { "error": "..." }
+```
+
+拿到 voice 時：`GET {voice.url}/tts?text=<encodeURIComponent(text)>`，header `x-key: {voice.key}`，回傳 audio/wav，直接播放。
+voice 為 null（Colab 沒開）時只顯示文字。CORS 已開放。
