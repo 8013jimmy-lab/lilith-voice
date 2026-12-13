@@ -335,7 +335,10 @@ async function chat(text) {
         ? `\n\n【Don't repeat yourself】Lines you said recently:\n- ${said.join("\n- ")}\nDon't reuse these lines or their structure. Greetings and goodnights especially: say it differently each time — mention something from today, something about tomorrow, or just a few soft words.`
         : `\n\n【不要重複】你最近說過這些話：\n- ${said.join("\n- ")}\n不要再用這些句子或一樣的句型。打招呼、說晚安、道別尤其要每次換說法：可以提今天聊過的事、明天的事，或只是很短的一句。`)
     : "";
-  const system = (await getPersona()) + rule + fresh;
+  // 她幫他放過的歌（從對話紀錄找），讓她知道他的口味
+  const played = [...new Set(history.flatMap((m) => (m.actions || []).filter((a) => a.kind === "music").map((a) => a.title)).filter(Boolean))].slice(-20);
+  const taste = played.length ? `\n\n【他最近聽過的歌（你幫他放的）】${played.join("、")}\n他說「放我常聽的」「來點類似的」時參考這些；不用主動提起。` : "";
+  const system = (await getPersona()) + rule + fresh + taste;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
