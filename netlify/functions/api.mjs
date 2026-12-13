@@ -338,7 +338,9 @@ async function chat(text) {
   // 她幫他放過的歌（從對話紀錄找），讓她知道他的口味
   const played = [...new Set(history.flatMap((m) => (m.actions || []).filter((a) => a.kind === "music").map((a) => a.title)).filter(Boolean))].slice(-20);
   const taste = played.length ? `\n\n【他最近聽過的歌（你幫他放的）】${played.join("、")}\n他說「放我常聽的」「來點類似的」時參考這些；不用主動提起。` : "";
-  const system = (await getPersona()) + rule + fresh + taste;
+  const liked = ((await store().get("songs", { type: "json" })) || []).slice(-30).map((x) => [x.title, x.author].filter(Boolean).join(" / ")).filter(Boolean);
+  const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n他要你放歌、推薦歌或說「放我喜歡的」時，以這些為口味參考。` : "";
+  const system = (await getPersona()) + rule + fresh + taste + likedRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
@@ -552,6 +554,22 @@ export default async (req) => {
         await store().setJSON("chat", []);
         return json({ ok: true });
       }
+    }
+
+    // 從 YouTube / YouTube Music 分享歌給她：GET /api/song?pw=…&url=…
+    if (route === "song") {
+      const link = url.searchParams.get("url") || (req.method === "POST" ? (await req.json().catch(() => ({}))).url : "");
+      const id = (String(link || "").match(/(?:v=|youtu\.be\/|\/shorts\/)([\w-]{11})/) || [])[1];
+      if (!id) return json({ ok: false, text: "這不是 YouTube 的歌曲連結" }, 400);
+      let title = "", author = "";
+      try {
+        const o = await (await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent("https://www.youtube.com/watch?v=" + id)}`, { signal: AbortSignal.timeout(5000) })).json();
+        title = o.title || ""; author = (o.author_name || "").replace(/ - Topic$/, "");
+      } catch {}
+      const songs = ((await store().get("songs", { type: "json" })) || []).filter((x) => x.id !== id);
+      songs.push({ id, title, author, at: new Date().toISOString() });
+      await store().setJSON("songs", songs.slice(-200));
+      return json({ ok: true, title, author, text: title ? `記住了：${title}` : "記住了" });
     }
 
     if (route === "persona") {
