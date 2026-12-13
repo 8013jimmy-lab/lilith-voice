@@ -3,9 +3,9 @@ import AppIntents
 import UniformTypeIdentifiers
 
 struct SpeakIntent: AppIntent {
-    static var title: LocalizedStringResource = "莉莉絲說話"
-    static var description = IntentDescription("在手機上用莉莉絲的聲音念出文字，回傳聲音檔。")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "莉莉絲說話"
+    static let description = IntentDescription("在手機上用莉莉絲的聲音念出文字，回傳聲音檔。")
+    static let openAppWhenRun: Bool = false
 
     @Parameter(title: "文字")
     var text: String

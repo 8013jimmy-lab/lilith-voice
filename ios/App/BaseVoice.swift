@@ -59,7 +59,7 @@ final class SystemSpeech: @unchecked Sendable {
 }
 
 /// App 設定（在 App 畫面裡填一次就好）
-final class Settings {
+final class Settings: @unchecked Sendable {
     static let shared = Settings()
     private let d = UserDefaults.standard
     var siteURL: String {
