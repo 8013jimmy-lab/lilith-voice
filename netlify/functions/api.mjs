@@ -134,7 +134,7 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
   const reply = blocks.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
   if (opts.rich) {
     // 工具版：回傳文字、要在 iPhone 上做的動作、搜尋到的連結
-    const actions = blocks.filter((b) => b.type === "tool_use").map((b) => ({ type: b.name, ...b.input }));
+    const actions = blocks.filter((b) => b.type === "tool_use").map((b) => toOpen({ type: b.name, ...b.input }));
     const links = [];
     const seen = new Set();
     const addLink = (url, title) => {
@@ -211,7 +211,41 @@ const ACTION_TOOLS = [
       required: ["query"],
     },
   },
+  {
+    name: "website",
+    description: "Open a web page on the user's iPhone." + " Call it ONLY when his latest message explicitly asks for it right now." + " Use the exact official URL; if you are not sure of it, use web_search first and open a URL from the results. Never invent URLs.",
+    input_schema: {
+      type: "object",
+      properties: { url: { type: "string", description: "Full https:// URL" }, title: { type: "string", description: "Short name of the site" } },
+      required: ["url"],
+    },
+  },
+  {
+    name: "maps",
+    description: "Open Google Maps on the user's iPhone: directions to a place, or show/search a place (e.g. nearby restaurants)." + " Call it ONLY when his latest message explicitly asks for it right now.",
+    input_schema: {
+      type: "object",
+      properties: {
+        place: { type: "string", description: "Destination or search, in the language he used (e.g. '台北車站', '附近的拉麵店')" },
+        directions: { type: "boolean", description: "true = navigate there; false = just show/search it" },
+        mode: { type: "string", enum: ["driving", "walking", "transit", "bicycling"], description: "Travel mode for directions; default driving" },
+      },
+      required: ["place"],
+    },
+  },
 ];
+// 網站和地圖都轉成捷徑能直接打開的網址（action=open, url=...）
+function toOpen(a) {
+  if (a.type === "website") return { type: "open", kind: "website", title: a.title || a.url, url: a.url };
+  if (a.type === "maps") {
+    const q = encodeURIComponent(a.place || "");
+    const url = a.directions === false
+      ? `https://www.google.com/maps/search/?api=1&query=${q}`
+      : `https://www.google.com/maps/dir/?api=1&destination=${q}&travelmode=${a.mode || "driving"}`;
+    return { type: "open", kind: "maps", title: a.place, url };
+  }
+  return a;
+}
 const SEARCH_TOOL = { type: "web_search_20250305", name: "web_search", max_uses: 2 };
 const useTools = () => (process.env.LILITH_TOOLS || "on") !== "off";
 
@@ -225,6 +259,7 @@ function confirmText(a) {
     if (a.type === "alarm") return `Okay, alarm set for ${w}.`;
     if (a.type === "message") return `Okay, here's the message for ${a.to}. Check it before sending.`;
     if (a.type === "music") return `Okay, playing ${a.query}.`;
+    if (a.type === "open") return a.kind === "maps" ? `Okay, opening the map for ${a.title}.` : `Okay, opening ${a.title}.`;
     return "Okay, done.";
   }
   if (a.type === "reminder") return `好，${w ? w + " " : ""}提醒你${t}。`;
@@ -232,6 +267,7 @@ function confirmText(a) {
   if (a.type === "alarm") return `好，鬧鐘設在 ${w}。`;
   if (a.type === "message") return `好，傳給${a.to}的訊息幫你寫好了，送出前看一下喔。`;
   if (a.type === "music") return `好，放${a.query}給你聽。`;
+  if (a.type === "open") return a.kind === "maps" ? `好，幫你打開${a.title}的地圖。` : `好，幫你打開${a.title}。`;
   return "好，幫你弄好了。";
 }
 
@@ -304,7 +340,7 @@ async function chat(text) {
         const toolRule = `\n\n【現在時間】${taipeiNow()}（台北時間）。
 【工具】
 - 他問到現在的資訊（地點、店家、營業時間、價格、交通、天氣、新聞、網址）時，一定要用 web_search 查，不要憑記憶回答；說出來的話不要念網址，連結會另外顯示給他。查完一樣用一兩句話回答。
-- 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂時，呼叫對應的工具（reminder / event / alarm / message / music），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
+- 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / website / maps），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你新增時才呼叫這些工具。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
         const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS] });
@@ -488,7 +524,7 @@ export default async (req) => {
         const a = (msg.actions || [])[0];
         if (a) {
           flat.action = a.type;
-          for (const k of ["title", "when", "end", "location", "to", "body", "query"]) if (a[k]) flat[k] = a[k];
+          for (const k of ["title", "when", "end", "location", "to", "body", "query", "url"]) if (a[k]) flat[k] = a[k];
           if (a.type === "event" && a.when && !a.end) {
             const t = new Date(a.when.replace(" ", "T") + ":00+08:00");
             if (!isNaN(t)) flat.end = new Date(t.getTime() + 3600e3).toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }).slice(0, 16);
