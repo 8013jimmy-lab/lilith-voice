@@ -166,7 +166,7 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
 const ACTION_TOOLS = [
   {
     name: "reminder",
-    description: "Add an item to the user's iPhone Reminders. Call it ONLY when his latest message explicitly asks you to create a new one right now. Never for questions (e.g. how long until my alarm), small talk, goodbyes, or things already done earlier in the conversation.",
+    description: "Add an item to the user's iPhone Reminders. Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) you to create a new one right now. Never for questions (e.g. how long until my alarm), small talk, goodbyes, or things already done earlier in the conversation.",
     input_schema: {
       type: "object",
       properties: {
@@ -178,7 +178,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "event",
-    description: "Add an event to the user's iPhone Calendar (synced with Google Calendar). Call it ONLY when his latest message explicitly asks you to create a new one right now. Never for questions (e.g. how long until my alarm), small talk, goodbyes, or things already done earlier in the conversation.",
+    description: "Add an event to the user's iPhone Calendar (synced with Google Calendar). Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) you to create a new one right now. Never for questions (e.g. how long until my alarm), small talk, goodbyes, or things already done earlier in the conversation.",
     input_schema: {
       type: "object",
       properties: {
@@ -192,7 +192,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "alarm",
-    description: "Set a NEW alarm on the user's iPhone Clock app. Call it ONLY when his latest message explicitly asks you to create a new one right now. Never for questions (e.g. how long until my alarm), small talk, goodbyes, or things already done earlier in the conversation.",
+    description: "Set a NEW alarm on the user's iPhone Clock app. Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) you to create a new one right now. Never for questions (e.g. how long until my alarm), small talk, goodbyes, or things already done earlier in the conversation.",
     input_schema: {
       type: "object",
       properties: { when: { type: "string", description: "Time 'HH:mm' (24h)" }, title: { type: "string", description: "Alarm label" } },
@@ -213,7 +213,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "music",
-    description: "Play music on the user's iPhone (YouTube Music). Before calling, do ONE web_search to find the song's YouTube video URL and pass it as video_url, so it starts playing directly. Call it ONLY when his latest message explicitly asks you to play / put on a song, artist, album or kind of music. Not for talking about music.",
+    description: "Play music on the user's iPhone (YouTube Music). Before calling, do ONE web_search to find the song's YouTube video URL and pass it as video_url, so it starts playing directly. Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) you to play / put on a song, artist, album or kind of music. Not for talking about music.",
     input_schema: {
       type: "object",
       properties: {
@@ -225,7 +225,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "website",
-    description: "Open a web page on the user's iPhone." + " Call it ONLY when his latest message explicitly asks for it right now." + " Use the exact official URL; if you are not sure of it, use web_search first and open a URL from the results. Never invent URLs.",
+    description: "Open a web page on the user's iPhone." + " Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) for it right now." + " Use the exact official URL; if you are not sure of it, use web_search first and open a URL from the results. Never invent URLs.",
     input_schema: {
       type: "object",
       properties: { url: { type: "string", description: "Full https:// URL" }, title: { type: "string", description: "Short name of the site" } },
@@ -234,7 +234,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "maps",
-    description: "Open Google Maps on the user's iPhone: directions to a place, or show/search a place (e.g. nearby restaurants)." + " Call it ONLY when his latest message explicitly asks for it right now.",
+    description: "Open Google Maps on the user's iPhone: directions to a place, or show/search a place (e.g. nearby restaurants)." + " Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) for it right now.",
     input_schema: {
       type: "object",
       properties: {
@@ -247,7 +247,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "media",
-    description: "Control what is playing on the user's iPhone right now (YouTube Music etc.): pause, resume, next or previous track. Call it ONLY when his latest message explicitly asks (e.g. 暫停、停一下音樂、繼續播、下一首、上一首).",
+    description: "Control what is playing on the user's iPhone right now (YouTube Music etc.): pause, resume, next or previous track. Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) (e.g. 暫停、停一下音樂、繼續播、下一首、上一首).",
     input_schema: {
       type: "object",
       properties: { command: { type: "string", enum: ["pause", "play", "next", "previous"] } },
@@ -352,7 +352,7 @@ async function chat(text) {
   const shared = await saveYouTube(text).catch(() => null);
   const sharedRule = shared ? `\n\n【他剛剛分享了一個 YouTube ${shared.kind === "playlist" ? "歌單" : "歌曲"}給你】${shared.title || ""}${shared.author ? "（" + shared.author + "）" : ""}。已經幫他存起來了，用一句話自然地回應就好，不要念網址。` : "";
   const lists = ((await store().get("playlists", { type: "json" })) || []).slice(-10);
-  const listRule = lists.length ? `\n\n【他的歌單】\n${lists.map((x) => `- ${x.title || "歌單"}：https://music.youtube.com/watch?list=${x.list}`).join("\n")}\n他要你放他的歌單、放他喜歡的歌時，用 website 工具打開對應網址（會直接開始播）。` : "";
+  const listRule = lists.length ? `\n\n【他的歌單】\n${lists.map((x) => `- ${x.title || "歌單"}：https://music.youtube.com/watch?list=${x.list}`).join("\n")}\n他要你放他的歌單、或從歌單挑歌時，直接用 website 工具打開對應網址（會直接開始播），不用先問。` : "";
   const liked = ((await store().get("songs", { type: "json" })) || []).slice(-30).map((x) => [x.title, x.author].filter(Boolean).join(" / ")).filter(Boolean);
   const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n他要你放歌、推薦歌或說「放我喜歡的」時，以這些為口味參考。` : "";
   const system = (await getPersona()) + rule + fresh + taste + likedRule + listRule + sharedRule;
@@ -373,7 +373,7 @@ async function chat(text) {
 【工具】
 - 他問到現在的資訊（地點、店家、營業時間、價格、交通、天氣、新聞、網址）時，一定要用 web_search 查，不要憑記憶回答；說出來的話不要念網址，連結會另外顯示給他。查完一樣用一兩句話回答。
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / website / maps），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
-- 只有他「最新這句話」明確要你新增時才呼叫這些工具。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
+- 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
         const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS] });
         reply = rich.text;

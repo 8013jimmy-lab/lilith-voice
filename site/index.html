@@ -297,7 +297,7 @@ async function sendChat() {
     wait.remove();
     const b = bubble(m);
     $("chatSend").disabled = false;
-    if ($("autoSpeak").checked && voice.url) await speakBubble(m.text, b.querySelector("button"));
+    if ($("autoSpeak").checked && voice.url) await speakBubble(m.text, b.querySelector("button")).catch(() => {});
     // 她要放歌、開地圖或網站：說完話後直接打開（瀏覽器擋新分頁時就在這個分頁打開）
     const open = (m.actions || []).find((a) => a.type === "open" && a.url);
     if (open) {
