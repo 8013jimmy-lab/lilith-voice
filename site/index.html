@@ -232,11 +232,11 @@ function bubble(m) {
     btn.onclick = () => speakBubble(m.text, btn);
     acts.appendChild(btn);
     // 她做的動作（提醒、行程…）和查到的連結
-    const NAMES = { reminder: "⏰ 提醒", event: "📅 行程", alarm: "🔔 鬧鐘", message: "💬 訊息", music: "🎵 音樂", open: "🌐 開啟" };
+    const NAMES = { reminder: "⏰ 提醒", event: "📅 行程", alarm: "🔔 鬧鐘", message: "💬 訊息", music: "🎵 音樂", open: "🌐 開啟", media: "⏯ 播放控制" };
     for (const a of m.actions || []) {
       const d = document.createElement("div");
       d.style.cssText = "font-size:13px;opacity:.75;margin-top:6px";
-      d.textContent = `${NAMES[a.type] || a.type}：${[a.title || a.body || a.query, a.to, a.when].filter(Boolean).join("・")}`;
+      d.textContent = `${NAMES[a.type] || a.type}：${[a.title || a.body || a.query || a.command, a.to, a.when].filter(Boolean).join("・")}`;
       b.appendChild(d);
     }
     for (const l of m.links || []) {
