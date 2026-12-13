@@ -338,9 +338,13 @@ async function chat(text) {
   // 她幫他放過的歌（從對話紀錄找），讓她知道他的口味
   const played = [...new Set(history.flatMap((m) => (m.actions || []).filter((a) => a.kind === "music").map((a) => a.title)).filter(Boolean))].slice(-20);
   const taste = played.length ? `\n\n【他最近聽過的歌（你幫他放的）】${played.join("、")}\n他說「放我常聽的」「來點類似的」時參考這些；不用主動提起。` : "";
+  const shared = await saveYouTube(text).catch(() => null);
+  const sharedRule = shared ? `\n\n【他剛剛分享了一個 YouTube ${shared.kind === "playlist" ? "歌單" : "歌曲"}給你】${shared.title || ""}${shared.author ? "（" + shared.author + "）" : ""}。已經幫他存起來了，用一句話自然地回應就好，不要念網址。` : "";
+  const lists = ((await store().get("playlists", { type: "json" })) || []).slice(-10);
+  const listRule = lists.length ? `\n\n【他的歌單】\n${lists.map((x) => `- ${x.title || "歌單"}：https://music.youtube.com/watch?list=${x.list}`).join("\n")}\n他要你放他的歌單、放他喜歡的歌時，用 website 工具打開對應網址（會直接開始播）。` : "";
   const liked = ((await store().get("songs", { type: "json" })) || []).slice(-30).map((x) => [x.title, x.author].filter(Boolean).join(" / ")).filter(Boolean);
   const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n他要你放歌、推薦歌或說「放我喜歡的」時，以這些為口味參考。` : "";
-  const system = (await getPersona()) + rule + fresh + taste + likedRule;
+  const system = (await getPersona()) + rule + fresh + taste + likedRule + listRule + sharedRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
@@ -457,6 +461,27 @@ async function game(req) {
   }
 }
 
+// 存下他分享的 YouTube 歌曲或歌單（標題用 oEmbed 查，不用金鑰）
+async function saveYouTube(text) {
+  const t = String(text || "");
+  if (!/youtu\.?be/.test(t)) return null;
+  const id = (t.match(/(?:[?&]v=|youtu\.be\/|\/shorts\/)([\w-]{11})/) || [])[1];
+  const list = (t.match(/[?&]list=([\w-]{10,})/) || [])[1];
+  if (!id && !list) return null;
+  const page = id ? "https://www.youtube.com/watch?v=" + id : "https://www.youtube.com/playlist?list=" + list;
+  let title = "", author = "";
+  try {
+    const o = await (await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(page)}`, { signal: AbortSignal.timeout(5000) })).json();
+    title = o.title || ""; author = (o.author_name || "").replace(/ - Topic$/, "");
+  } catch {}
+  const key = id ? "songs" : "playlists";
+  const item = id ? { id, title, author, at: new Date().toISOString() } : { list, title, author, at: new Date().toISOString() };
+  const arr = ((await store().get(key, { type: "json" })) || []).filter((x) => (id ? x.id !== id : x.list !== list));
+  arr.push(item);
+  await store().setJSON(key, arr.slice(-200));
+  return { kind: id ? "song" : "playlist", title, author };
+}
+
 async function inbox(req, url) {
   let key = url.searchParams.get("key");
   let text = url.searchParams.get("text");
@@ -556,20 +581,11 @@ export default async (req) => {
       }
     }
 
-    // 從 YouTube / YouTube Music 分享歌給她：GET /api/song?pw=…&url=…
+    // 從 YouTube / YouTube Music 分享歌或歌單給她：GET /api/song?pw=…&url=…
     if (route === "song") {
       const link = url.searchParams.get("url") || (req.method === "POST" ? (await req.json().catch(() => ({}))).url : "");
-      const id = (String(link || "").match(/(?:v=|youtu\.be\/|\/shorts\/)([\w-]{11})/) || [])[1];
-      if (!id) return json({ ok: false, text: "這不是 YouTube 的歌曲連結" }, 400);
-      let title = "", author = "";
-      try {
-        const o = await (await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent("https://www.youtube.com/watch?v=" + id)}`, { signal: AbortSignal.timeout(5000) })).json();
-        title = o.title || ""; author = (o.author_name || "").replace(/ - Topic$/, "");
-      } catch {}
-      const songs = ((await store().get("songs", { type: "json" })) || []).filter((x) => x.id !== id);
-      songs.push({ id, title, author, at: new Date().toISOString() });
-      await store().setJSON("songs", songs.slice(-200));
-      return json({ ok: true, title, author, text: title ? `記住了：${title}` : "記住了" });
+      const r = await saveYouTube(link);
+      return r ? json({ ok: true, ...r, text: `記住了：${r.title || (r.kind === "playlist" ? "這個歌單" : "這首歌")}` }) : json({ ok: false, text: "這不是 YouTube 的歌曲或歌單連結" }, 400);
     }
 
     if (route === "persona") {
