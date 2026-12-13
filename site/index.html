@@ -234,12 +234,17 @@ function bubble(m) {
     // 她做的動作（提醒、行程…）和查到的連結
     const NAMES = { reminder: "⏰ 提醒", event: "📅 行程", alarm: "🔔 鬧鐘", message: "💬 訊息", music: "🎵 音樂", open: "🌐 開啟", media: "⏯ 播放控制" };
     for (const a of m.actions || []) {
-      const d = document.createElement("div");
-      d.style.cssText = "font-size:13px;opacity:.75;margin-top:6px";
-      d.textContent = `${NAMES[a.type] || a.type}：${[a.title || a.body || a.query || a.command, a.to, a.when].filter(Boolean).join("・")}`;
+      const KINDS = { music: "🎵 音樂", maps: "🗺 地圖", website: "🌐 網站" };
+      const label = (a.type === "open" && KINDS[a.kind]) || NAMES[a.type] || a.type;
+      const d = document.createElement(a.url ? "a" : "div");
+      if (a.url) { d.href = a.url; d.target = "_blank"; d.rel = "noopener"; }
+      d.style.cssText = "display:block;font-size:13px;opacity:.85;margin-top:6px;color:inherit";
+      d.textContent = `${label}：${[a.title || a.body || a.query || a.command, a.to, a.when].filter(Boolean).join("・")}${a.url ? " ↗" : ""}`;
       b.appendChild(d);
     }
-    for (const l of m.links || []) {
+    // 放歌時搜尋到的連結不用列出來
+    const isMusic = (m.actions || []).some((a) => a.kind === "music");
+    for (const l of isMusic ? [] : m.links || []) {
       const x = document.createElement("a");
       x.href = l.url; x.target = "_blank"; x.rel = "noopener";
       x.textContent = "🔗 " + (l.title || l.url);
