@@ -202,11 +202,11 @@ const ACTION_TOOLS = [
   },
   {
     name: "music",
-    description: "Play music on the user's iPhone (Apple Music). Call it ONLY when his latest message explicitly asks you to play / put on a song, artist, album or kind of music. Not for talking about music.",
+    description: "Play music on the user's iPhone (YouTube Music). Call it ONLY when his latest message explicitly asks you to play / put on a song, artist, album or kind of music. Not for talking about music.",
     input_schema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "What to search in Apple Music: song and/or artist name in its original language (e.g. '周杰倫 晴天', 'Taylor Swift'). If he only gives a mood, pick one specific fitting song or artist yourself." },
+        query: { type: "string", description: "What to search in YouTube Music: song and/or artist name in its original language (e.g. '周杰倫 晴天', 'Taylor Swift'). If he only gives a mood, pick one specific fitting song or artist yourself." },
       },
       required: ["query"],
     },
