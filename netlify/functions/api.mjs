@@ -143,6 +143,17 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
     for (const b of blocks) for (const c of b.citations || []) addLink(c.url, c.title);
     for (const b of blocks)
       if (b.type === "web_search_tool_result" && Array.isArray(b.content)) for (const x of b.content) addLink(x.url, x.title);
+    // 音樂：找到 YouTube 影片就直接播（music.youtube.com/watch?v=…），找不到才開搜尋頁
+    const ytId = (u) => (String(u || "").match(/(?:youtube\.com\/watch\?(?:.*&)?v=|youtu\.be\/)([\w-]{11})/) || [])[1];
+    const found = [];
+    for (const b of blocks) if (b.type === "web_search_tool_result" && Array.isArray(b.content)) for (const x of b.content) if (ytId(x.url)) found.push(ytId(x.url));
+    for (let i = 0; i < actions.length; i++) {
+      const a = actions[i];
+      if (a.type !== "music") continue;
+      const id = ytId(a.video_url) || found[0];
+      actions[i] = { type: "open", kind: "music", title: a.query, query: a.query,
+        url: id ? `https://music.youtube.com/watch?v=${id}` : `https://music.youtube.com/search?q=${encodeURIComponent(a.query || "")}` };
+    }
     const searched = blocks.some((b) => b.type === "server_tool_use");
     if (!reply && !actions.length) throw new Error(`Claude 沒有回覆（${d.stop_reason || "?"}：${blocks.map((b) => b.type).join(",") || "空"}）`);
     return { text: reply, actions, links: searched ? links : [], searched };
@@ -202,11 +213,12 @@ const ACTION_TOOLS = [
   },
   {
     name: "music",
-    description: "Play music on the user's iPhone (YouTube Music). Call it ONLY when his latest message explicitly asks you to play / put on a song, artist, album or kind of music. Not for talking about music.",
+    description: "Play music on the user's iPhone (YouTube Music). Before calling, do ONE web_search to find the song's YouTube video URL and pass it as video_url, so it starts playing directly. Call it ONLY when his latest message explicitly asks you to play / put on a song, artist, album or kind of music. Not for talking about music.",
     input_schema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "What to search in YouTube Music: song and/or artist name in its original language (e.g. '周杰倫 晴天', 'Taylor Swift'). If he only gives a mood, pick one specific fitting song or artist yourself." },
+        query: { type: "string", description: "Song and artist in its original language (e.g. '周杰倫 晴天'). If he only gives a mood or an artist, pick one specific fitting song yourself." },
+        video_url: { type: "string", description: "A youtube.com/watch?v=... URL of that song, found with web_search first (search e.g. '周杰倫 晴天 YouTube'). Prefer the official MV / official audio." },
       },
       required: ["query"],
     },
@@ -259,7 +271,7 @@ function confirmText(a) {
     if (a.type === "alarm") return `Okay, alarm set for ${w}.`;
     if (a.type === "message") return `Okay, here's the message for ${a.to}. Check it before sending.`;
     if (a.type === "music") return `Okay, playing ${a.query}.`;
-    if (a.type === "open") return a.kind === "maps" ? `Okay, opening the map for ${a.title}.` : `Okay, opening ${a.title}.`;
+    if (a.type === "open") return a.kind === "maps" ? `Okay, opening the map for ${a.title}.` : a.kind === "music" ? `Okay, playing ${a.title}.` : `Okay, opening ${a.title}.`;
     return "Okay, done.";
   }
   if (a.type === "reminder") return `好，${w ? w + " " : ""}提醒你${t}。`;
@@ -267,7 +279,7 @@ function confirmText(a) {
   if (a.type === "alarm") return `好，鬧鐘設在 ${w}。`;
   if (a.type === "message") return `好，傳給${a.to}的訊息幫你寫好了，送出前看一下喔。`;
   if (a.type === "music") return `好，放${a.query}給你聽。`;
-  if (a.type === "open") return a.kind === "maps" ? `好，幫你打開${a.title}的地圖。` : `好，幫你打開${a.title}。`;
+  if (a.type === "open") return a.kind === "maps" ? `好，幫你打開${a.title}的地圖。` : a.kind === "music" ? `好，放${a.title}給你聽。` : `好，幫你打開${a.title}。`;
   return "好，幫你弄好了。";
 }
 
