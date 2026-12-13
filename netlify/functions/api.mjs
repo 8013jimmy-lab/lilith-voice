@@ -592,6 +592,26 @@ export default async (req) => {
       }
     }
 
+    // iPhone App 用的底聲：Azure 的 Aria 念出 WAV（金鑰只放在網站）
+    if (route === "aria") {
+      const key = process.env.AZURE_SPEECH_KEY, region = process.env.AZURE_SPEECH_REGION;
+      if (!key || !region) return json({ error: "網站還沒設定 AZURE_SPEECH_KEY / AZURE_SPEECH_REGION" }, 501);
+      const text = String(url.searchParams.get("text") || "").slice(0, 1000);
+      if (!text.trim()) return json({ error: "沒有文字" }, 400);
+      const rate = Math.max(-50, Math.min(50, parseInt(url.searchParams.get("rate") || "-5", 10) || 0));
+      const voice = url.searchParams.get("voice") || process.env.ARIA_VOICE || "en-US-AriaNeural";
+      const esc = (t) => t.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]);
+      const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US"><voice name="${esc(voice)}"><prosody rate="${rate}%">${esc(text)}</prosody></voice></speak>`;
+      const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+        method: "POST",
+        headers: { "Ocp-Apim-Subscription-Key": key, "Content-Type": "application/ssml+xml",
+          "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm", "User-Agent": "lilith-assistant" },
+        body: ssml, signal: AbortSignal.timeout(12000),
+      });
+      if (!r.ok) return json({ error: "Azure 錯誤 " + r.status + " " + (await r.text()).slice(0, 200) }, 502);
+      return new Response(await r.arrayBuffer(), { headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
+    }
+
     // 從 YouTube / YouTube Music 分享歌或歌單給她：GET /api/song?pw=…&url=…
     if (route === "song") {
       const link = url.searchParams.get("url") || (req.method === "POST" ? (await req.json().catch(() => ({}))).url : "");

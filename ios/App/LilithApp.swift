@@ -1,0 +1,82 @@
+// App 畫面：設定、試聽
+import AVFoundation
+import SwiftUI
+
+@main
+struct LilithApp: App {
+    var body: some Scene {
+        WindowGroup { ContentView() }
+    }
+}
+
+struct ContentView: View {
+    @State private var siteURL = Settings.shared.siteURL
+    @State private var password = Settings.shared.password
+    @State private var volume = Double(Settings.shared.volume)
+    @State private var indexRate = Double(Settings.shared.indexRate)
+    @State private var rate = Double(Settings.shared.rate)
+    @State private var text = "Hi, it's me. I'm running right on your phone now."
+    @State private var status = "還沒試聽"
+    @State private var busy = false
+    @State private var player: AVAudioPlayer?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("試聽") {
+                    TextField("要她說的話", text: $text, axis: .vertical)
+                    Button(busy ? "處理中…" : "▶︎ 用莉莉絲的聲音念") { Task { await speak() } }
+                        .disabled(busy || text.isEmpty)
+                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("聲音") {
+                    LabeledContent("音量 \(String(format: "%.2f", volume))") {
+                        Slider(value: $volume, in: 0.2...1.5) { _ in Settings.shared.volume = Float(volume) }
+                    }
+                    LabeledContent("像她的程度 \(String(format: "%.2f", indexRate))") {
+                        Slider(value: $indexRate, in: 0...1) { _ in Settings.shared.indexRate = Float(indexRate) }
+                    }
+                    LabeledContent("語速 \(Int(rate))%") {
+                        Slider(value: $rate, in: -30...30, step: 5) { _ in Settings.shared.rate = Int(rate) }
+                    }
+                }
+                Section {
+                    TextField("網站網址", text: $siteURL)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onSubmit { Settings.shared.siteURL = siteURL }
+                    SecureField("網站密碼", text: $password)
+                        .onSubmit { Settings.shared.password = password }
+                    Button("儲存") {
+                        Settings.shared.siteURL = siteURL
+                        Settings.shared.password = password
+                        status = "已儲存"
+                    }
+                } header: { Text("Aria 底聲（從你的網站取得）") } footer: {
+                    Text("沒填或網站連不上時，會改用 iPhone 內建的英文語音當底聲。")
+                }
+            }
+            .navigationTitle("莉莉絲")
+            .task {
+                status = "載入模型中…"
+                do { try await Lilith.shared.warmUp(); status = "模型已載入，可以試聽" }
+                catch { status = "載入失敗：\(error.localizedDescription)" }
+            }
+        }
+    }
+
+    private func speak() async {
+        busy = true
+        defer { busy = false }
+        status = "處理中…"
+        do {
+            let r = try await Lilith.shared.speak(text)
+            try AVAudioSession.sharedInstance().setCategory(.playback)
+            try AVAudioSession.sharedInstance().setActive(true)
+            player = try AVAudioPlayer(contentsOf: r.url)
+            player?.play()
+            status = String(format: "%.1f 秒的聲音（%@）", r.seconds, r.timing)
+        } catch {
+            status = "失敗：\(error.localizedDescription)"
+        }
+    }
+}

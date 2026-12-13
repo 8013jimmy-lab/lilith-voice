@@ -1,0 +1,50 @@
+# 莉莉絲 iPhone App
+
+在 iPhone 上直接把 Aria 的英文換成莉莉絲的聲音，不用開 Colab。
+
+## 架構
+
+1. **底聲**：App 向網站 `/api/aria` 要 Aria 念的 WAV（Azure 語音，金鑰只放在 Netlify）。拿不到時改用 iPhone 內建英文語音。
+2. **換聲**：ONNX Runtime 在手機上跑三個模型
+   - `contentvec.onnx`：聽懂內容
+   - `swift.onnx`：偵測音高（很小，約 14k 參數）
+   - `lilith.onnx`：莉莉絲的音色
+   - `index.bin`：壓縮過的 index，加強像她的程度
+3. **捷徑**：App 提供「莉莉絲說話」動作，輸入文字、回傳 WAV，捷徑再用「播放聲音」播放。
+
+`ref_infer.py` 是 Python 版的標準答案，步驟和 `App/VoiceEngine.swift` 一一對應。
+
+## 步驟
+
+### 1. 轉換模型（Colab，CPU 就可以）
+
+```
+from google.colab import drive
+drive.mount('/content/drive')
+!rm -rf /content/lilith-voice && git clone -q https://github.com/8013jimmy-lab/lilith-voice /content/lilith-voice
+!bash /content/lilith-voice/ios/export.sh 2>&1 | tee /content/ios_export.log | grep --line-buffered "==="
+```
+
+結果在 `雲端硬碟/lilith_ios/`，先聽 `test_lilith.wav`。
+
+### 2. 建立 Xcode 專案
+
+1. Xcode → File → New → Project → **iOS App**。名稱 `Lilith`，Interface 選 **SwiftUI**，Language 選 **Swift**。
+2. Team 選你的 Apple ID（沒有就按 Add Account 登入）。
+3. 刪掉 Xcode 自動產生的 `ContentView.swift` 和 `LilithApp.swift`（移到垃圾桶）。
+4. 把 `ios/App/` 裡的 6 個 `.swift` 檔拖進專案，勾選「Copy items if needed」。
+5. File → Add Package Dependencies，貼上 `https://github.com/microsoft/onnxruntime-swift-package-manager`，加入 **onnxruntime**。
+6. 把雲端硬碟的 `lilith_ios` 資料夾下載到 Mac，改名成 **Models**（可以刪掉裡面的 `test_lilith.wav`），拖進專案，選 **Create folder references**（會是藍色資料夾），Target 要勾 Lilith。
+7. 如果出現一堆 Swift 6 / concurrency 錯誤：點專案 → Build Settings → 搜尋 `Swift Language Version` → 改成 **Swift 5**；搜尋 `Default Actor Isolation` → 改成 **nonisolated**。
+
+### 3. 裝到 iPhone
+
+1. iPhone：設定 → 隱私權與安全性 → 開啟**開發者模式**（會重新開機）。
+2. iPhone 用線接上 Mac，Xcode 上方選你的 iPhone，按 ▶︎。
+3. 第一次會說「不受信任的開發者」：iPhone 設定 → 一般 → VPN 與裝置管理 → 信任你的 Apple ID。
+4. 之後 Xcode → Window → Devices and Simulators → 勾選 **Connect via network**，以後同一個 Wi-Fi 就不用接線。
+
+### 4. 網站設定 Aria（Azure）
+
+Netlify 環境變數加上 `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`（例如 `eastasia`），重新部署。
+沒設定的話 App 會自動改用 iPhone 內建語音。

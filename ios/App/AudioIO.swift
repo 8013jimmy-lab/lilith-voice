@@ -1,0 +1,98 @@
+// 讀寫聲音檔、轉 16kHz、整理空白
+import AVFoundation
+import Accelerate
+
+enum AudioIO {
+    /// 任何聲音檔（wav / mp3）→ 16kHz 單聲道 Float
+    static func load16k(_ url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        let inFmt = file.processingFormat
+        guard let inBuf = AVAudioPCMBuffer(pcmFormat: inFmt, frameCapacity: AVAudioFrameCount(file.length)) else { return [] }
+        try file.read(into: inBuf)
+        return try resample16k(inBuf)
+    }
+
+    static func resample16k(_ inBuf: AVAudioPCMBuffer) throws -> [Float] {
+        let outFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+        guard let conv = AVAudioConverter(from: inBuf.format, to: outFmt) else { return [] }
+        let ratio = 16000 / inBuf.format.sampleRate
+        let cap = AVAudioFrameCount(Double(inBuf.frameLength) * ratio + 1024)
+        guard let outBuf = AVAudioPCMBuffer(pcmFormat: outFmt, frameCapacity: cap) else { return [] }
+        var fed = false
+        var err: NSError?
+        conv.convert(to: outBuf, error: &err) { _, status in
+            if fed { status.pointee = .endOfStream; return nil }
+            fed = true
+            status.pointee = .haveData
+            return inBuf
+        }
+        if let err { throw err }
+        let n = Int(outBuf.frameLength)
+        return Array(UnsafeBufferPointer(start: outBuf.floatChannelData![0], count: n))
+    }
+
+    /// 存成 16-bit WAV
+    static func writeWav(_ samples: [Float], sr: Int, to url: URL) throws {
+        try? FileManager.default.removeItem(at: url)
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sr, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(sr), channels: 1, interleaved: false)!
+        guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(samples.count)) else { return }
+        buf.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+        try file.write(from: buf)
+    }
+
+    /// 剪掉開頭結尾的空白、把太長的停頓縮短、調整音量（跟伺服器版 tidy 一樣）
+    static func tidy(_ a: [Float], sr: Int, volume: Float, maxGap: Double = 0.28, edge: Double = 0.05) -> [Float] {
+        guard !a.isEmpty else { return a }
+        let win = max(1, sr / 100)                       // 10ms 一格
+        let frames = a.count / win
+        var peak: Float = 0
+        vDSP_maxmgv(a, 1, &peak, vDSP_Length(a.count))
+        guard peak > 0, frames > 0 else { return a }
+        let thr = peak * 0.02
+        var loud = [Bool](repeating: false, count: frames)
+        for i in 0..<frames {
+            var m: Float = 0
+            a.withUnsafeBufferPointer { vDSP_maxmgv($0.baseAddress! + i * win, 1, &m, vDSP_Length(win)) }
+            loud[i] = m > thr
+        }
+        guard let first = loud.firstIndex(of: true), let last = loud.lastIndex(of: true) else { return a }
+        let edgeF = Int(edge * 100), gapF = Int(maxGap * 100)
+        var out: [Float] = []
+        out.reserveCapacity(a.count)
+        var i = max(0, first - edgeF)
+        let end = min(frames, last + 1 + edgeF)
+        while i < end {
+            if !loud[i] && i > first && i < last {
+                var j = i
+                while j < last && !loud[j] { j += 1 }
+                let keep = min(j - i, gapF)
+                out += a[(i * win)..<((i + keep) * win)]
+                i = j
+            } else {
+                out += a[(i * win)..<((i + 1) * win)]
+                i += 1
+            }
+        }
+        // 音量：先統一大小（RMS），再乘上使用者設定，最後防破音
+        var rms: Float = 0
+        vDSP_rmsqv(out, 1, &rms, vDSP_Length(out.count))
+        var g = rms > 0 ? min(2, max(0.25, 0.1 / rms)) * volume : volume
+        var res = [Float](repeating: 0, count: out.count)
+        vDSP_vsmul(out, 1, &g, &res, 1, vDSP_Length(out.count))
+        var pk: Float = 0
+        vDSP_maxmgv(res, 1, &pk, vDSP_Length(res.count))
+        if pk > 0.95 {
+            var s = 0.95 / pk
+            var limited = [Float](repeating: 0, count: res.count)
+            vDSP_vsmul(res, 1, &s, &limited, 1, vDSP_Length(res.count))
+            return limited
+        }
+        return res
+    }
+}
