@@ -22,7 +22,7 @@ nvidia-smi -L || echo "=== 警告：沒有 GPU，請把執行階段改成 T4 ===
 CACHE=$DRIVE/lilith_cache/applio_env.tar
 if [ ! -x $A/.venv/bin/python ] && [ -f $CACHE ] && [ "$REBUILD" != "1" ]; then
   echo "=== 2/5 從雲端硬碟還原 Applio（快速啟動）==="
-  cp $CACHE /content/applio_env.tar && tar -xf /content/applio_env.tar -C / && rm -f /content/applio_env.tar
+  tar -xf $CACHE -C /
   $A/.venv/bin/python -c "import torch" 2>/dev/null || { echo "=== 還原失敗，改成完整安裝 ==="; rm -rf $A; }
 fi
 NEED_CACHE=0
@@ -47,20 +47,24 @@ INDEX=$(ls $A/logs/lilith/*.index 2>/dev/null | head -1)
 echo "=== 模型：$(basename "$PTH") / $(basename "$INDEX") ==="
 
 echo "=== 4/5 啟動網站用的語音伺服器 ==="
-pkill -f "uvicorn lilith_api" ; pkill -f "uvicorn rvc_api"; sleep 2
+pkill -f "uvicorn lilith_api" ; pkill -f "uvicorn rvc_api"; sleep 1
 VOICE_KEY=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
 cd $A && VOICE_KEY=$VOICE_KEY RVC_PTH=$PTH RVC_INDEX=$INDEX setsid nohup $A/.venv/bin/python -m uvicorn rvc_api:app \
   --app-dir /content/lilith-voice/voice --host 0.0.0.0 --port 9890 > /content/rvc_api.log 2>&1 < /dev/null &
-for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:9890/health && break; sleep 2; done
+# 連結跟伺服器同時準備，省時間
+bash /content/lilith-voice/tunnel.sh 9890 > /content/tunnel_9890.log 2>&1 &
+TPID=$!
+for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:9890/health && break; sleep 1; done
 echo "=== 語音伺服器狀態碼: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9890/health) ==="
 # 先念一句熱機（第一次要下載、載入模型，比較慢）
 curl -s -o /dev/null -m 180 -G "http://127.0.0.1:9890/tts" --data-urlencode "key=$VOICE_KEY" --data-urlencode "text=Hi." &
 
 echo "=== 5/5 建立連結 ==="
-bash /content/lilith-voice/tunnel.sh 9890 | grep -v "連結（"
+wait $TPID; grep "===" /content/tunnel_9890.log | grep -v "連結（"
 U=$(cat /content/url_9890.txt)
 [ -n "$U" ] || echo "=== 連結建立失敗：過幾分鐘在終端機執行 bash /content/lilith-voice/code.sh ==="
 echo "=== 連線碼（整行複製，貼到網站）: $U|$VOICE_KEY ==="
+[ -n "$U" ] && bash /content/lilith-voice/register.sh "$U|$VOICE_KEY"
 
 if [ "$NEED_CACHE" = "1" ]; then
   echo "=== 背景打包 Applio 到雲端硬碟（約 5-10 分鐘，這段時間 Colab 先不要關）==="

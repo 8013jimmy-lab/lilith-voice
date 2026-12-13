@@ -6,12 +6,14 @@ LOG=/content/cf_$PORT.log
 OUT=/content/url_$PORT.txt
 rm -f $OUT
 [ -f /content/cloudflared ] || { wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /content/cloudflared && chmod +x /content/cloudflared; }
-pkill -f "localhost:$PORT"; sleep 1
+pkill -f "localhost:$PORT"
 U=""
 for i in 1 2 3; do
   setsid nohup /content/cloudflared tunnel --url http://localhost:$PORT > $LOG 2>&1 < /dev/null &
-  sleep 20
-  U=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' $LOG | head -1)
+  for t in $(seq 1 25); do
+    U=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' $LOG | head -1)
+    [ -n "$U" ] && break; grep -q 429 $LOG && break; sleep 1
+  done
   [ -n "$U" ] && break
   pkill -f "cloudflared tunnel --url http://localhost:$PORT"
   grep -q 429 $LOG && echo "=== Cloudflare 暫時拒絕（太多人在用）===" || echo "=== Cloudflare 第 $i 次失敗 ==="
@@ -23,8 +25,9 @@ if [ -z "$U" ]; then
     LR=/content/lr_$PORT.log
     setsid nohup ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 \
       -o ExitOnForwardFailure=yes -R 80:localhost:$PORT nokey@localhost.run > $LR 2>&1 < /dev/null &
-    sleep 15
-    U=$(grep -o 'https://[a-z0-9.-]*\.lhr\.life' $LR | head -1)
+    for t in $(seq 1 20); do
+      U=$(grep -o 'https://[a-z0-9.-]*\.lhr\.life' $LR | head -1); [ -n "$U" ] && break; sleep 1
+    done
     [ -n "$U" ] && break
     pkill -f "localhost:$PORT nokey@localhost.run"
     sleep 5

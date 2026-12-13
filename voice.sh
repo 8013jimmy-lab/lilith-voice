@@ -90,6 +90,7 @@ bash /content/lilith-voice/tunnel.sh 9890 | grep -v "連結（"
 U=$(cat /content/url_9890.txt)
 [ -n "$U" ] || echo "=== 連結建立失敗：過幾分鐘在終端機執行 bash /content/lilith-voice/code.sh ===" 
 echo "=== 連線碼（整行複製，貼到網站）: $U|$VOICE_KEY ==="
+[ -n "$U" ] && bash /content/lilith-voice/register.sh "$U|$VOICE_KEY"
 
 # 第一次完整安裝後，把環境打包存到雲端硬碟，下次快速啟動（在背景進行，不影響使用）
 if [ "$NEED_CACHE" = "1" ] && { [ ! -f $CACHE ] || [ "$REBUILD" = "1" ]; }; then

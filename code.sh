@@ -8,3 +8,4 @@ bash /content/lilith-voice/tunnel.sh 9890 > /dev/null
 U=$(cat /content/url_9890.txt)
 [ -n "$U" ] || { echo "=== 連結建立失敗，過幾分鐘再試一次 ==="; exit 1; }
 echo "=== 連線碼（整行複製，貼到網站）: $U|$KEY ==="
+[ -n "$U" ] && bash /content/lilith-voice/register.sh "$U|$KEY"
