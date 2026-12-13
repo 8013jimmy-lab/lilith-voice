@@ -27,7 +27,7 @@ def swift_f0(sess, x, p_len):
     scale = np.quantile(np.abs(x), 0.999)
     xs = (x / scale if scale > 0 else x).astype(np.float32)
     pitch, conf = sess.run(["pitch", "confidence"], {
-        "audio": xs[None, :], "fmin": np.float32(F0_MIN), "fmax": np.float32(F0_MAX)})
+        "audio": xs[None, :], "fmin": np.asarray(F0_MIN, dtype=np.float32), "fmax": np.asarray(F0_MAX, dtype=np.float32)})
     pitch, conf = pitch[0].astype(np.float64), conf[0].astype(np.float64)
     n = len(conf)
     hops = xs[: n * SWIFT_HOP].reshape(n, SWIFT_HOP) if len(xs) >= n * SWIFT_HOP else None
