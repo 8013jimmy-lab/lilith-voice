@@ -141,10 +141,12 @@ final class VoiceEngine {
         var xin = x
         xin += [Float](repeating: 0, count: sec * Self.sr16 - x.count)
         let cv = try model(contentvecURL, function: "s\(sec)")
+        var t0 = Date()
         let cvOut = try cv.prediction(from: try Self.provider([
             "audio": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: xin, shape: [1, xin.count])),
         ]))
         guard let fv = cvOut.featureValue(for: "feats")?.multiArrayValue else { throw VoiceError.badOutput("feats") }
+        print("[Isla] ContentVec \(String(format: "%.1f", Date().timeIntervalSince(t0))) 秒")
         let featsArr = MLShapedArray<Float>(converting: fv)
         guard featsArr.shape.count == 3 else { throw VoiceError.badOutput("feats \(featsArr.shape)") }
         let d = featsArr.shape[2]
@@ -172,6 +174,7 @@ final class VoiceEngine {
         let noise = (0..<(config.inter * T)).map { _ in Float(Self.gauss(&rng)) }
 
         let voice = try model(voiceURL, function: "s\(sec)")
+        t0 = Date()
         let out = try voice.prediction(from: try Self.provider([
             "phone": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: phone, shape: [1, T, d])),
             "pitch": MLFeatureValue(shapedArray: MLShapedArray<Int32>(scalars: pitch, shape: [1, T])),
@@ -179,6 +182,7 @@ final class VoiceEngine {
             "noise": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: noise, shape: [1, config.inter, T])),
             "har": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: har, shape: [1, 1, T * config.upp])),
         ]))
+        print("[Isla] 音色 \(String(format: "%.1f", Date().timeIntervalSince(t0))) 秒")
         guard let av = out.featureValue(for: "audio")?.multiArrayValue else { throw VoiceError.badOutput("audio") }
         var wav = Array(MLShapedArray<Float>(converting: av).scalars.prefix(pLen * config.upp))
         let cut = config.sr * pad / Self.sr16
@@ -212,9 +216,13 @@ final class VoiceEngine {
         let key = url.lastPathComponent + "/" + function
         if let m = loaded[key] { return m }
         let cfg = MLModelConfiguration()
-        cfg.computeUnits = .all
+        // 神經引擎（ANE）第一次編譯這麼大的模型會卡很久，先用 CPU＋GPU
+        cfg.computeUnits = .cpuAndGPU
         cfg.functionName = function
+        let t = Date()
+        print("[Isla] 載入 \(key)…")
         let m = try MLModel(contentsOf: url, configuration: cfg)
+        print("[Isla] 載入 \(key) 完成，\(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
         loaded[key] = m
         loadOrder.append(key)
         // 最多同時留 4 個（兩種長度），省記憶體
