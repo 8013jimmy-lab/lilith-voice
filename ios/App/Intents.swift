@@ -270,12 +270,46 @@ enum NotifySound {
     }
 }
 
+/// 只傳一則文字通知（不出聲念），通知是從 Vesper App 發的，所以會顯示她的圖示、也吃 Vesper 專注模式的允許清單
+struct MessageIntent: AppIntent {
+    static let title: LocalizedStringResource = "Vesper 傳訊息"
+    static let description = IntentDescription("讓 Vesper 傳一則文字通知給你，不念出來。")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "文字")
+    var text: String
+
+    @Parameter(title: "響提示音", default: false)
+    var withSound: Bool
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Vesper 傳訊息 \(\.$text)") {
+            \.$withSound
+        }
+    }
+
+    func perform() async throws -> some IntentResult {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw VoiceError.badOutput("捷徑給的文字是空的（「文字」欄選錯變數了嗎？）") }
+        let content = UNMutableNotificationContent()
+        content.title = "Vesper"
+        content.body = clean
+        if withSound { content.sound = .default }
+        content.threadIdentifier = "vesper-message"
+        try await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "msg-\(Int(Date().timeIntervalSince1970 * 1000))", content: content, trigger: nil))
+        return .result()
+    }
+}
+
 struct IslaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: SpeakIntent(), phrases: ["用 \(.applicationName) 說話"],
                     shortTitle: "Vesper 說話", systemImageName: "waveform")
         AppShortcut(intent: NotifySpeakIntent(), phrases: ["用 \(.applicationName) 通知念"],
                     shortTitle: "Vesper 通知念", systemImageName: "bell.badge")
+        AppShortcut(intent: MessageIntent(), phrases: ["用 \(.applicationName) 傳訊息"],
+                    shortTitle: "Vesper 傳訊息", systemImageName: "message")
         AppShortcut(intent: SpeakAndPlayIntent(), phrases: ["用 \(.applicationName) 念出來"],
                     shortTitle: "Vesper 念出來", systemImageName: "speaker.wave.2")
     }
