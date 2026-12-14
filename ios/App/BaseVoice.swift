@@ -3,9 +3,14 @@ import AVFoundation
 
 enum BaseVoice {
     /// 回傳 16kHz 單聲道的底聲
-    /// 有中文字就用台灣中文的底聲（HsiaoChen），不然用 Aria
+    /// 大部分是中文才用台灣中文的底聲（HsiaoChen）；英文句子裡夾幾個中文字（歌名之類）還是用 Aria
     static func isChinese(_ text: String) -> Bool {
-        text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }
+        var cjk = 0, latin = 0
+        for u in text.unicodeScalars {
+            if (0x4E00...0x9FFF).contains(u.value) || (0x3400...0x4DBF).contains(u.value) { cjk += 1 }
+            else if CharacterSet.letters.contains(u) && u.isASCII { latin += 1 }
+        }
+        return cjk > 0 && cjk * 3 >= latin   // 一個中文字大約等於三個英文字母
     }
 
     static func speak(_ text: String) async throws -> [Float] {
