@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>Lilith</title>
+<title>Isla</title>
 <style>
   :root { --bg:#14121a; --card:#1f1c28; --line:#322d40; --text:#ece9f3; --dim:#9b95ab; --accent:#c9a7ff; --bad:#ff8a8a; }
   * { box-sizing:border-box; }
@@ -50,7 +50,7 @@
 </head>
 <body>
 <main>
-  <h1>Lilith</h1>
+  <h1>Isla</h1>
   <p class="sub">私人語音收件匣，只限自己使用</p>
 
   <section id="login" class="card">
@@ -71,16 +71,16 @@
 
     <section class="card">
       <div class="acts" style="justify-content:space-between;margin-bottom:6px">
-        <b>和 Lilith 聊天</b>
+        <b>和 Isla 聊天</b>
         <label class="switch"><input id="autoSpeak" type="checkbox" checked>自動念出來</label>
       </div>
       <label class="switch" id="talkModeRow" style="margin-bottom:6px"><input id="talkMode" type="checkbox">語音對話模式（她說完自動換你說）</label>
       <div id="chatLog"></div>
-      <div class="row"><textarea id="chatInput" style="min-height:52px" placeholder="跟 Lilith 說話…"></textarea></div>
+      <div class="row"><textarea id="chatInput" style="min-height:52px" placeholder="跟 Isla 說話…"></textarea></div>
       <div class="row"><button id="micBtn" class="ghost" title="按一下開始說話">🎤</button><button id="chatSend">送出</button><button id="chatClear" class="ghost" style="flex:0 0 auto">清除對話</button></div>
       <div id="chatMsg" class="msg"></div>
       <details style="margin-top:10px">
-        <summary>Lilith 的角色設定</summary>
+        <summary>Isla 的角色設定</summary>
         <textarea id="persona" style="min-height:200px;margin-top:8px"></textarea>
         <div class="row"><button id="personaSave">儲存設定</button></div>
         <div id="personaMsg" class="msg"></div>
@@ -90,7 +90,7 @@
     <details class="card">
       <summary>台詞收件匣</summary>
       <div style="margin-top:10px">
-      <textarea id="newText" placeholder="貼上想讓 Lilith 說的話"></textarea>
+      <textarea id="newText" placeholder="貼上想讓 Isla 說的話"></textarea>
       <div class="row"><button id="addBtn">加入</button><button id="addPlayBtn" class="ghost">加入並播放</button></div>
       <div class="acts" style="justify-content:space-between;margin:16px 0 6px"><b>台詞</b><button id="reload" class="ghost">重新整理</button></div>
       <div id="list"></div>
@@ -184,7 +184,7 @@ async function play(it, el) {
   if (!voice.url) { msg.textContent = "請先貼上連線碼"; msg.className = "msg bad"; return; }
   let url = audioCache.get(it.id);
   if (!url) {
-    btn.disabled = true; msg.className = "msg"; msg.textContent = "Lilith 正在說…（可能要等十幾秒）";
+    btn.disabled = true; msg.className = "msg"; msg.textContent = "Isla 正在說…（可能要等十幾秒）";
     try {
       url = await speak(it.text);
       audioCache.set(it.id, url);

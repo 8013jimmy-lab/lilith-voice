@@ -101,7 +101,7 @@ A.append(act("is.workflow.actions.downloadurl", UUID=c, WFHTTPMethod="GET",
 txt = U()
 A.append(act("is.workflow.actions.getvalueforkey", UUID=txt, WFInput=att(out(c, "Contents of URL")),
              WFDictionaryKey="text", WFGetDictionaryValueType="Value"))
-A.append(act("is.workflow.actions.notification", WFNotificationActionTitle="莉莉絲",
+A.append(act("is.workflow.actions.notification", WFNotificationActionTitle="Isla",
              WFNotificationActionBody=tok(out(txt, "Dictionary Value"))))
 A.append(act("is.workflow.actions.speaktext", WFText=tok(out(txt, "Dictionary Value"))))
 
