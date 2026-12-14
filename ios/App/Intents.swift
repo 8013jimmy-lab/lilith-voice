@@ -97,8 +97,13 @@ struct NotifySpeakIntent: AppIntent {
     @Parameter(title: "文字")
     var text: String
 
+    @Parameter(title: "等她講完", default: true)
+    var waitUntilDone: Bool
+
     static var parameterSummary: some ParameterSummary {
-        Summary("用通知音效讓 Isla 念 \(\.$text)")
+        Summary("用通知音效讓 Isla 念 \(\.$text)") {
+            \.$waitUntilDone
+        }
     }
 
     func perform() async throws -> some IntentResult {
@@ -111,7 +116,11 @@ struct NotifySpeakIntent: AppIntent {
         }
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         let r = try await Isla.shared.speak(clean, background: !active)
-        try await NotifySound.post(r.samples, sr: r.sr, text: clean)
+        let secs = try await NotifySound.post(r.samples, sr: r.sr, text: clean)
+        // 等她講完才往下走，免得捷徑馬上又開始聽寫、把她的話蓋掉
+        if waitUntilDone {
+            try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000))
+        }
         return .result()
     }
 }
@@ -129,7 +138,8 @@ enum NotifySound {
 
     /// 一句一句當字幕：第一則通知帶整段聲音（會震一次），之後每句是「無聲」橫幅，
     /// 在她念到那句的時間點跳出來，不會再震。
-    static func post(_ samples: [Float], sr: Int, text: String) async throws {
+    @discardableResult
+    static func post(_ samples: [Float], sr: Int, text: String) async throws -> Double {
         let dir = try soundsDir()
         // 清掉舊的（留最近 10 分鐘的，免得還在播的被刪）
         let old = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -178,6 +188,7 @@ enum NotifySound {
             try await center.add(UNNotificationRequest(identifier: "isla-\(stamp)-e\(n)", content: content, trigger: trigger))
         }
         print("[Isla] 字幕 \(lines.count) 句、聲音 \(parts.count) 段，共 \(String(format: "%.1f", total)) 秒；時間 \(times.map { String(format: "%.1f", $0) })")
+        return total
     }
 
     /// 每條字幕最少停幾秒（太短 iOS 會排隊，字幕越來越慢）
