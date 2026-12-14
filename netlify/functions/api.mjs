@@ -111,6 +111,14 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
   while (messages.length && messages[0].role !== "user") messages.shift();
   if (!messages.length) throw new Error("沒有文字");
   const signal = AbortSignal.timeout(opts.timeout || 8000);
+  // 提示快取：角色設定（加上前面的工具定義）每次都一樣，標記起來讓 Anthropic 快取 5 分鐘，
+  // 連續聊天時這段只收約一成的價錢。後面會變的部分（最近說過的話、行程等）照常計費。
+  const n = opts.cachePrefix || 0;
+  const system = n > 0 && n < systemText.length
+    ? [{ type: "text", text: systemText.slice(0, n), cache_control: { type: "ephemeral" } }, { type: "text", text: systemText.slice(n) }]
+    : n >= systemText.length && n > 0
+      ? [{ type: "text", text: systemText, cache_control: { type: "ephemeral" } }]
+      : systemText;
   const blocks = [];
   let d = {};
   // 搜尋時 Claude 可能先暫停（pause_turn），要把結果送回去讓她繼續，最多 3 輪
@@ -119,7 +127,7 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
       signal,
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system: systemText, messages, ...(opts.tools ? { tools: opts.tools } : {}) }),
+      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(opts.tools ? { tools: opts.tools } : {}) }),
     });
     d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error("Claude 錯誤：" + (d.error?.message || r.status));
@@ -131,7 +139,8 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
     messages.push({ role: "assistant", content: d.content || [] });
     if (d.stop_reason !== "pause_turn") messages.push({ role: "user", content: "（請根據剛剛查到的結果，用一兩句話回答我。）" });
   }
-  if (opts.debug) console.log("claude stop_reason:", d.stop_reason, "blocks:", blocks.map((b) => b.type).join(","));
+  if (opts.debug) console.log("claude stop_reason:", d.stop_reason, "blocks:", blocks.map((b) => b.type).join(","),
+    "cache read:", d.usage?.cache_read_input_tokens || 0, "write:", d.usage?.cache_creation_input_tokens || 0, "in:", d.usage?.input_tokens || 0);
   const reply = blocks.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
   if (opts.rich) {
     // 工具版：回傳文字、要在 iPhone 上做的動作、搜尋到的連結
@@ -442,7 +451,8 @@ async function chat(text, opts = {}) {
   const briefRule = !brief ? "" : sleepNote + (EN
       ? `\n\n【Morning briefing】He just woke up and his wake-up song finished. In 2–4 short spoken sentences, gently tell him what he has today from the calendar above: most important or earliest first, with times said naturally. If nothing is scheduled, say so lightly. If a 天氣/weather line is given, add one short natural phrase about it only when it matters (rain → take an umbrella, very cold or hot); otherwise skip it. No lists, no greetings longer than a few words. This overrides the length rule.`
       : `\n\n【早安簡報】他剛起床、起床歌剛放完。用兩到四句短短的話，溫柔地告訴他今天行事曆上要做的事：最重要或最早的先說，時間用說的。沒有行程就輕輕帶過。如果有「天氣」那一行，只在需要時用一句話帶到（會下雨就提醒帶傘、很冷或很熱），平常就不用提。不要條列，打招呼幾個字就好。這一則不受字數限制。`);
-  const system = (await getPersona()) + rule + fresh + taste + likedRule + listRule + sharedRule + ctxRule + briefRule;
+  const persona = await getPersona();
+  const system = persona + rule + fresh + taste + likedRule + listRule + sharedRule + ctxRule + briefRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
@@ -462,12 +472,12 @@ async function chat(text, opts = {}) {
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / website / maps / app），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
-        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS] });
+        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS], cachePrefix: persona.length });
         reply = rich.text;
         extra = { actions: rich.actions, links: rich.links };
         if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
       } else {
-        reply = await claude(system, contents, 300, { timeout: 6000 });
+        reply = await claude(system, contents, 300, { timeout: 6000, cachePrefix: persona.length });
       }
     } catch (e) {
       if (!isTimeout(e) || !process.env.GEMINI_API_KEY) {
