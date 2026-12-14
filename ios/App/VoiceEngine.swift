@@ -49,8 +49,13 @@ final class VoiceEngine {
     private var dftCos: [Float] = []     // [1024 * 513]，已乘上 Hann 窗
     private var dftSin: [Float] = []
     private var loaded: [String: MLModel] = [:]
-    /// 在背景（捷徑呼叫）時 iOS 不准用 GPU，只能用 CPU
-    var background = false
+    /// 在背景（捷徑呼叫）時 iOS 不准用 GPU，只能用 CPU。
+    /// 換模式時把已載入的模型清掉，免得 GPU 版和 CPU 版同時佔記憶體被系統砍掉
+    var background = false {
+        didSet {
+            if background != oldValue { loaded.removeAll(); loadOrder.removeAll() }
+        }
+    }
     private var loadOrder: [String] = []
     private var index: [Float] = []      // [indexN * dim]
     private var indexNorms: [Float] = []
@@ -227,8 +232,8 @@ final class VoiceEngine {
         print("[Isla] 載入 \(key) 完成，\(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
         loaded[key] = m
         loadOrder.append(key)
-        // 最多同時留 4 個（兩種長度），省記憶體
-        while loadOrder.count > 4 { loaded.removeValue(forKey: loadOrder.removeFirst()) }
+        // 最多同時留 3 個（一種長度的三個模型），省記憶體
+        while loadOrder.count > 3 { loaded.removeValue(forKey: loadOrder.removeFirst()) }
         return m
     }
 
