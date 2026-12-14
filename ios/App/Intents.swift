@@ -27,8 +27,8 @@ struct SpeakIntent: AppIntent {
 }
 
 /// 念出來就馬上往下走：聲音在背景繼續播，捷徑可以同時「顯示結果」當字幕。
-/// 需要在 Xcode 開 Background Modes → Audio，不然 App 一到背景聲音就停。
-struct SpeakAndPlayIntent: AppIntent {
+/// 需要在 Xcode 開 Background Modes → Audio；AudioPlaybackIntent 讓系統准許它在背景開始播放。
+struct SpeakAndPlayIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Isla 念出來"
     static let description = IntentDescription("用 Isla 的聲音念出文字並直接播放，不等播完就繼續下一個動作（可以同時顯示字幕）。")
     static let openAppWhenRun: Bool = false
