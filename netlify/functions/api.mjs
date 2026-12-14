@@ -328,6 +328,32 @@ function shorten(t, factor = 1) {
   return out.length > MAX_CHARS_ * 1.5 ? out.slice(0, MAX_CHARS_) + (EN ? "." : "。") : out;
 }
 
+// 起床時間跟平常比、昨晚幾點接上充電（大概是睡覺時間），給早安簡報用
+const hm = (d) => new Date(d).toLocaleTimeString("en-GB", { timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit" });
+const mins = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+async function sleepInfo(wakeParam) {
+  const now = new Date();
+  const wake = /^\d{1,2}:\d{2}$/.test(String(wakeParam || "")) ? String(wakeParam).padStart(5, "0") : hm(now);
+  const arr = (await store().get("sleep", { type: "json" })) || [];
+  const past = arr.filter((x) => x.ev === "wake" && now - new Date(x.at) > 12 * 3600e3 && now - new Date(x.at) < 21 * 86400e3);
+  const usual = past.length >= 3 ? Math.round(past.map((x) => mins(hm(x.at))).sort((a, b) => a - b)[past.length >> 1]) : null;
+  const bed = arr.filter((x) => x.ev === "bed" && now - new Date(x.at) < 16 * 3600e3).pop();
+  arr.push({ ev: "wake", at: now.toISOString() });
+  await store().setJSON("sleep", arr.slice(-120));
+  const fmt = (m) => `${String((m / 60) | 0).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const diff = usual == null ? null : mins(wake) - usual;
+  if (EN) {
+    let t = `\n\n【Sleep (from his phone)】He got up at ${wake}.`;
+    if (usual != null) t += ` He usually gets up around ${fmt(usual)} (${diff > 0 ? diff + " min later" : -diff + " min earlier"} today).`;
+    if (bed) t += ` Last night his phone went on the charger at ${hm(bed.at)} — probably around when he went to bed (not certain).`;
+    return t + ` If it's notably early or late (30+ min), or he slept very late, you may mention it in one light, caring line (e.g. "you're up early today" / "slept in today?" / "what time did you sleep last night?"). Not every day; don't lecture.`;
+  }
+  let t = `\n\n【睡眠（手機提供）】他今天 ${wake} 起床。`;
+  if (usual != null) t += `他平常大約 ${fmt(usual)} 起床（今天${diff > 0 ? "晚了 " + diff : "早了 " + -diff} 分鐘）。`;
+  if (bed) t += `昨晚 ${hm(bed.at)} 手機接上充電，大概是那時候去睡（不一定準）。`;
+  return t + `如果明顯比平常早或晚（差半小時以上），或昨晚睡很晚，可以用一句輕鬆關心的話帶到，例如「今天怎麼這麼早起」「今天睡比較晚喔」「昨天幾點睡的？」。不用每天都提，也不要說教。`;
+}
+
 async function chat(text, opts = {}) {
   const brief = !!opts.brief;
   const ctx = String(opts.ctx || "").trim().slice(0, 2500);
@@ -362,7 +388,8 @@ async function chat(text, opts = {}) {
   const ctxRule = ctx ? (EN
       ? `\n\n【His calendar (from his phone, Taipei time)】\n${ctx}\nUse this when he asks what he has to do, or when it is relevant. Don't invent events that aren't listed.`
       : `\n\n【他的行事曆（手機提供，台北時間）】\n${ctx}\n他問要做什麼、或跟這些有關時參考；沒列出的事不要編。`) : "";
-  const briefRule = !brief ? "" : (EN
+  const sleepNote = brief ? await sleepInfo(opts.wake) : "";
+  const briefRule = !brief ? "" : sleepNote + (EN
       ? `\n\n【Morning briefing】He just woke up and his wake-up song finished. In 2–4 short spoken sentences, gently tell him what he has today from the calendar above: most important or earliest first, with times said naturally. If nothing is scheduled, say so lightly. No lists, no greetings longer than a few words. This overrides the length rule.`
       : `\n\n【早安簡報】他剛起床、起床歌剛放完。用兩到四句短短的話，溫柔地告訴他今天行事曆上要做的事：最重要或最早的先說，時間用說的。沒有行程就輕輕帶過。不要條列，打招呼幾個字就好。這一則不受字數限制。`);
   const system = (await getPersona()) + rule + fresh + taste + likedRule + listRule + sharedRule + ctxRule + briefRule;
@@ -570,7 +597,7 @@ export default async (req) => {
         const body = req.method === "POST" ? await req.json() : {};
         const q = (k) => (req.method === "GET" ? url.searchParams.get(k) : body[k]);
         const text = q("text");
-        const msg = await chat(text, { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true });
+        const msg = await chat(text, { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake") });
         // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
         let v = (await store().get("voice", { type: "json" })) || {};
         // 語音伺服器（Colab）關掉時不給 audio，免得捷徑卡在連不到的網址、後面的動作都沒做
@@ -602,6 +629,15 @@ export default async (req) => {
         await store().setJSON("chat", []);
         return json({ ok: true });
       }
+    }
+
+    // 睡覺／起床紀錄：晚上接上充電 = bed，早上拔掉 = wake（捷徑自動化送來）
+    if (route === "sleep") {
+      const ev = url.searchParams.get("event") === "bed" ? "bed" : "wake";
+      const arr = ((await store().get("sleep", { type: "json" })) || []);
+      arr.push({ ev, at: new Date().toISOString() });
+      await store().setJSON("sleep", arr.slice(-120));
+      return json({ ok: true, ev });
     }
 
     // iPhone App 用的底聲：Azure 的 Aria 念出 WAV（金鑰只放在網站）
