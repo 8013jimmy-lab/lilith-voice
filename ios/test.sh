@@ -18,7 +18,7 @@ $PY -m edge_tts --voice en-US-AriaNeural --rate=-5% --text "$TEXT" --write-media
 if [ ! -s /content/ios_test_src.mp3 ]; then
   echo "=== Aria 失敗，錯誤如下 ==="; tail -8 /content/ios_tts.log | sed 's/^/=== /'; exit 1
 fi
-echo "=== 2/2 換成莉莉絲的聲音（手機版流程）==="
+echo "=== 2/2 換成 Isla 的聲音（手機版流程）==="
 if $PY /content/lilith-voice/ios/ref_infer.py $M /content/ios_test_src.mp3 $M/$NAME 0.75 0 > /content/ios_ref.log 2>&1; then
   grep "===" /content/ios_ref.log
   echo "=== 完成！到 雲端硬碟/lilith_ios/$NAME 聽聽看（念的是：$TEXT）==="

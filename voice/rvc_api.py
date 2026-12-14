@@ -1,4 +1,4 @@
-# 給網站用的語音伺服器（RVC 版）：英文 TTS（Aria）→ Applio RVC 換成莉莉絲的音色
+# 給網站用的語音伺服器（RVC 版）：英文 TTS（Aria）→ Applio RVC 換成 Isla 的音色
 # 由 rvc.sh 用 Applio 的 Python 啟動，連接埠和 /tts 介面跟 GPT-SoVITS 版一樣，網站不用改
 import inspect
 import io

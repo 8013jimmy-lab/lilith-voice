@@ -1,5 +1,5 @@
 #!/bin/bash
-# 讓 Lilith 唱歌：第 3 步，把轉換好的 Lilith 人聲和伴奏混在一起（在 Colab「終端機」執行）
+# 讓 Isla 唱歌：第 3 步，把轉換好的 Isla 人聲和伴奏混在一起（在 Colab「終端機」執行）
 # 用法：bash /content/lilith-voice/mix.sh            （自動找 Applio 最新轉出的音檔）
 #      bash /content/lilith-voice/mix.sh 檔案.wav    （指定人聲檔）
 # 可調音量：VOX=1.2 INST=0.8 bash mix.sh
@@ -12,7 +12,7 @@ if [ -z "$VOC" ]; then
         ! -name "lilith_song_vocals.wav" -printf "%T@ %p\n" 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2-)
 fi
 [ -f "$VOC" ] || { echo "=== 找不到轉換後的人聲，請先在 Applio 的 Convert Audio 按 Convert ==="; exit 1; }
-echo "=== Lilith 人聲：$VOC ==="
+echo "=== Isla 人聲：$VOC ==="
 
 VOX=${VOX:-1.0}
 INST=${INST:-1.0}

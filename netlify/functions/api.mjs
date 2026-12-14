@@ -1,4 +1,4 @@
-// Lilith 收件匣與設定 API
+// Isla 收件匣與設定 API
 // 環境變數：SITE_PASSWORD（網站密碼）、INBOX_KEY（給 Muse 送台詞用的金鑰）
 //           GEMINI_API_KEY（聊天用）、GEMINI_MODEL（選填，預設 gemini-3.5-flash-lite）
 import { getStore } from "@netlify/blobs";

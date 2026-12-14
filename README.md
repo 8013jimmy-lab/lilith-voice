@@ -1,6 +1,6 @@
 # lilith-voice
 
-在 Google Colab 上用 GPT-SoVITS 訓練和使用 Lilith 語音模型的腳本。僅供個人使用。
+在 Google Colab 上用 GPT-SoVITS 訓練和使用 Isla 語音模型的腳本。僅供個人使用。
 
 ## 每次使用前
 
@@ -18,7 +18,7 @@ drive.mount('/content/drive')
 !rm -rf /content/lilith-voice && git clone -q https://github.com/8013jimmy-lab/lilith-voice.git /content/lilith-voice && echo 下載完成
 ```
 
-## 直接讓 Lilith 說話（模型已在雲端硬碟）
+## 直接讓 Isla 說話（模型已在雲端硬碟）
 
 ```
 !bash /content/lilith-voice/infer.sh 2>&1 | tee /content/infer.log | grep --line-buffered "==="
@@ -44,7 +44,7 @@ drive.mount('/content/drive')
 - `infer.sh`：安裝後載入雲端硬碟 `lilith_models` 裡最新的模型，啟動推理介面
 - `tunnel.sh`：建立 Cloudflare 臨時連結（自動重試）
 
-## 只下載 Lilith 語音資料（給 Applio / RVC 唱歌用）
+## 只下載 Isla 語音資料（給 Applio / RVC 唱歌用）
 
 ```
 !bash /content/lilith-voice/data.sh
@@ -81,7 +81,7 @@ Header: content-type: application/json
         x-game-key: <GAME_KEY>
 Body:   { "event": "ally_down", "detail": "隊友倒地，在東北方 12 公尺", "status": "<#aia-status 文字，選填>" }
 
-回傳 200: { "text": "莉莉絲的一句話", "voice": { "url": "https://xxx.trycloudflare.com", "key": "..." } 或 null }
+回傳 200: { "text": "Isla 的一句話", "voice": { "url": "https://xxx.trycloudflare.com", "key": "..." } 或 null }
 錯誤:    403 金鑰不對 / 429 太頻繁 / 502 Gemini 失敗，內容 { "error": "..." }
 ```
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# iPhone App 第 1 步：把莉莉絲的聲音模型轉成手機能跑的格式，並試聽一句。
+# iPhone App 第 1 步：把 Isla 的聲音模型轉成手機能跑的格式，並試聽一句。
 # 在 Colab 執行（CPU 執行階段就可以，不用 GPU）：
 #   !bash /content/lilith-voice/ios/export.sh 2>&1 | tee /content/ios_export.log | grep --line-buffered "==="
 # 結果放在 雲端硬碟/lilith_ios/

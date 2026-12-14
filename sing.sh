@@ -1,5 +1,5 @@
 #!/bin/bash
-# 讓 Lilith 唱歌：第 1 步，分離人聲與伴奏（在 Colab「終端機」執行）
+# 讓 Isla 唱歌：第 1 步，分離人聲與伴奏（在 Colab「終端機」執行）
 # 用法：bash /content/lilith-voice/sing.sh
 # 歌曲放在 雲端硬碟/Song/ 裡（mp3/m4a/wav/flac），預設處理最新的一首；也可以指定：bash sing.sh "/content/drive/MyDrive/Song/xxx.mp3"
 set -e

@@ -1,11 +1,11 @@
 #!/bin/bash
-# 網站語音伺服器（RVC 版）：英文 Aria 念 → 換成莉莉絲的音色。在 Colab 執行（先連接雲端硬碟）：
+# 網站語音伺服器（RVC 版）：英文 Aria 念 → 換成 Isla 的音色。在 Colab 執行（先連接雲端硬碟）：
 #   !bash /content/lilith-voice/rvc.sh 2>&1 | tee /content/rvc.log | grep --line-buffered "==="
 # 調整（Colab 終端機，不用重開）：
 #   bash rvc.sh rate 5        語速（-20 慢 ~ +20 快，預設 0）
 #   bash rvc.sh voice en-US-JennyNeural   換英文聲音（預設 en-US-AriaNeural）
 #   bash rvc.sh vol 0.5       音量
-#   bash rvc.sh index 0.6     像莉莉絲的程度（0~1，預設 0.75；太高可能有雜音）
+#   bash rvc.sh index 0.6     像 Isla 的程度（0~1，預設 0.75；太高可能有雜音）
 DRIVE=/content/drive/MyDrive
 A=/content/Applio
 case "$1" in
@@ -40,7 +40,7 @@ else
   echo "=== 2/5 Applio 已就緒 ==="
 fi
 
-echo "=== 3/5 載入莉莉絲的 RVC 模型 ==="
+echo "=== 3/5 載入 Isla 的 RVC 模型 ==="
 mkdir -p $A/logs/lilith && cp -n $DRIVE/lilith_models/rvc/* $A/logs/lilith/ 2>/dev/null
 PTH=$(ls -v $A/logs/lilith/*.pth | grep -v -E '/(G|D)_' | tail -1)
 INDEX=$(ls $A/logs/lilith/*.index 2>/dev/null | head -1)

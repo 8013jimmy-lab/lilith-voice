@@ -1,5 +1,5 @@
 #!/bin/bash
-# Lilith 語音：完整安裝 + 準備資料 + 啟動 GPT-SoVITS 訓練介面
+# Isla 語音：完整安裝 + 準備資料 + 啟動 GPT-SoVITS 訓練介面
 # 用法（Colab，先連接雲端硬碟）：!bash train.sh 2>&1 | tee /content/train.log | grep --line-buffered "==="
 
 cd /content
@@ -27,7 +27,7 @@ pip install -q torchaudio --index-url https://download.pytorch.org/whl/cu126
 export LD_LIBRARY_PATH=$E/lib:$LD_LIBRARY_PATH MPLBACKEND=Agg
 python -c "import sys,torch,torchaudio; print('=== 檢查:', sys.implementation.name, torch.__version__, torchaudio.__version__, 'GPU:', torch.cuda.is_available(), '===')"
 
-echo "=== 5/8 下載 Lilith 資料 ==="
+echo "=== 5/8 下載 Isla 資料 ==="
 for i in 1 2 3 4 5 6 7 8; do
   python -c "from huggingface_hub import snapshot_download; snapshot_download('TraceAI/TheNOexistenceNofyouANDme-Lilith-Chinese', repo_type='dataset', local_dir='/content/lilith', max_workers=1)" > /dev/null 2>&1
   N=$(ls /content/lilith/Voice_cut 2>/dev/null | wc -l)

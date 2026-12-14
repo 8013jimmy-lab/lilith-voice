@@ -1,4 +1,4 @@
-# 把莉莉絲的 RVC 模型轉成 iPhone 能跑的 ONNX 檔
+# 把 Isla 的 RVC 模型轉成 iPhone 能跑的 ONNX 檔
 # 用 Applio 的 Python 執行，工作目錄要在 /content/Applio：
 #   cd /content/Applio && .venv/bin/python /content/lilith-voice/ios/export_onnx.py 輸出資料夾 模型.pth [模型.index]
 # 產出：lilith.onnx（音色）、contentvec.onnx（聽內容）、swift.onnx（聽音高）、index.bin（加強像她的程度）、config.json
@@ -16,7 +16,7 @@ CENTROIDS = 2048  # index 壓縮成幾個代表點（手機上查得快）
 os.makedirs(OUT, exist_ok=True)
 info = {}
 
-print("=== 1/4 轉換莉莉絲的音色模型 ===", flush=True)
+print("=== 1/4 轉換 Isla 的音色模型 ===", flush=True)
 from rvc.lib.tools.onnx_export import onnx_exporter
 
 print(onnx_exporter(PTH, os.path.join(OUT, "lilith.onnx"), is_half=False, device="cpu"))

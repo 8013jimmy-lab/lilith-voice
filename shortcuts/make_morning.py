@@ -1,4 +1,4 @@
-# 產生「莉莉絲早安」捷徑（未簽名）。在 Mac 上用 `shortcuts sign` 簽名後才能匯入 iPhone。
+# 產生「Isla 早安」捷徑（未簽名）。在 Mac 上用 `shortcuts sign` 簽名後才能匯入 iPhone。
 import plistlib, sys, uuid
 
 SITE = "https://lilith-assistant.netlify.app"
@@ -112,7 +112,7 @@ wf = {
     "WFWorkflowMinimumClientVersionString": "900",
     "WFWorkflowIcon": {"WFWorkflowIconStartColor": 2071128575, "WFWorkflowIconGlyphNumber": 59511},
     "WFWorkflowImportQuestions": [{"ActionIndex": 0, "Category": "Parameter", "DefaultValue": "",
-                                   "ParameterKey": "WFTextActionText", "Text": "莉莉絲網站的密碼"}],
+                                   "ParameterKey": "WFTextActionText", "Text": "Isla 網站的密碼"}],
     "WFWorkflowInputContentItemClasses": [],
     "WFWorkflowOutputContentItemClasses": [],
     "WFWorkflowTypes": [],

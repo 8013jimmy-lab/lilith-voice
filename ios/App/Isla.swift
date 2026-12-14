@@ -1,8 +1,8 @@
-// 把文字變成莉莉絲的聲音檔：底聲 → 換聲 → 整理 → WAV
+// 把文字變成Isla 的聲音檔：底聲 → 換聲 → 整理 → WAV
 import Foundation
 
-actor Lilith {
-    static let shared = Lilith()
+actor Isla {
+    static let shared = Isla()
     private var engine: VoiceEngine?
 
     private func loadEngine() throws -> VoiceEngine {

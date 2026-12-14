@@ -3,7 +3,7 @@ import AVFoundation
 import SwiftUI
 
 @main
-struct LilithApp: App {
+struct IslaApp: App {
     var body: some Scene {
         WindowGroup { ContentView() }
     }
@@ -25,7 +25,7 @@ struct ContentView: View {
             Form {
                 Section("試聽") {
                     TextField("要她說的話", text: $text, axis: .vertical)
-                    Button(busy ? "處理中…" : "▶︎ 用莉莉絲的聲音念") { Task { await speak() } }
+                    Button(busy ? "處理中…" : "▶︎ 用 Isla 的聲音念") { Task { await speak() } }
                         .disabled(busy || text.isEmpty)
                     Text(status).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -55,10 +55,10 @@ struct ContentView: View {
                     Text("沒填或網站連不上時，會改用 iPhone 內建的英文語音當底聲。")
                 }
             }
-            .navigationTitle("莉莉絲")
+            .navigationTitle("Isla")
             .task {
                 status = "載入模型中…"
-                do { try await Lilith.shared.warmUp(); status = "模型已載入，可以試聽" }
+                do { try await Isla.shared.warmUp(); status = "模型已載入，可以試聽" }
                 catch { status = "載入失敗：\(error.localizedDescription)" }
             }
         }
@@ -69,7 +69,7 @@ struct ContentView: View {
         defer { busy = false }
         status = "處理中…"
         do {
-            let r = try await Lilith.shared.speak(text)
+            let r = try await Isla.shared.speak(text)
             try AVAudioSession.sharedInstance().setCategory(.playback)
             try AVAudioSession.sharedInstance().setActive(true)
             player = try AVAudioPlayer(contentsOf: r.url)

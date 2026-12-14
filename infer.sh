@@ -1,5 +1,5 @@
 #!/bin/bash
-# Lilith 語音：從雲端硬碟載入訓練好的模型，直接開啟推理介面（不用重新訓練）
+# Isla 語音：從雲端硬碟載入訓練好的模型，直接開啟推理介面（不用重新訓練）
 # 用法（Colab，先連接雲端硬碟）：!bash infer.sh 2>&1 | tee /content/infer.log | grep --line-buffered "==="
 
 cd /content

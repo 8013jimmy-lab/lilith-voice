@@ -1,4 +1,4 @@
-// 莉莉絲的換聲引擎：在 iPhone 上把一段聲音換成她的音色。
+// Isla 的換聲引擎：在 iPhone 上把一段聲音換成她的音色。
 // 步驟跟 ios/ref_infer.py 一模一樣（那是 Python 版的標準答案）。
 import Accelerate
 import Foundation
@@ -69,7 +69,7 @@ final class VoiceEngine {
         }
     }
 
-    /// 16kHz 單聲道的聲音 → 莉莉絲的聲音（取樣率 config.sr）
+    /// 16kHz 單聲道的聲音 → Isla 的聲音（取樣率 config.sr）
     func convert(_ audio16: [Float], indexRate: Float = 0.75, pitchShift: Float = 0) throws -> [Float] {
         let pad = Self.sr16
         let x = Self.reflectPad(audio16, pad)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 換 Lilith 的參考音檔（GPT-SoVITS 會模仿參考音檔的語氣）。在 Colab「終端機」執行，語音伺服器要先開著。
+# 換 Isla 的參考音檔（GPT-SoVITS 會模仿參考音檔的語氣）。在 Colab「終端機」執行，語音伺服器要先開著。
 # 用法：
 #   bash /content/lilith-voice/ref.sh        挑 10 句比較平靜的候選，放到 雲端硬碟/lilith_ref_candidates/ 讓你試聽
 #   bash /content/lilith-voice/ref.sh 3      改用第 3 句當參考音檔（連線碼不會變）

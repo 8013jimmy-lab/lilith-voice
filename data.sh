@@ -1,5 +1,5 @@
 #!/bin/bash
-# 只下載 Lilith 的語音資料到 /content/lilith/Voice_cut（給 Applio / RVC 訓練用）
+# 只下載 Isla 的語音資料到 /content/lilith/Voice_cut（給 Applio / RVC 訓練用）
 # 用法：!bash /content/lilith-voice/data.sh
 PY=${PY:-python3}
 $PY -c "import huggingface_hub" 2>/dev/null || $PY -m pip install -q huggingface_hub
