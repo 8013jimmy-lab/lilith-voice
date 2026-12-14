@@ -1,5 +1,6 @@
 // 給「捷徑」用的動作：輸入文字，回傳Isla 念的聲音檔
 import AppIntents
+import UIKit
 import UniformTypeIdentifiers
 
 struct SpeakIntent: AppIntent {
@@ -15,8 +16,10 @@ struct SpeakIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
-        let r = try await Isla.shared.speak(text)
-        return .result(value: IntentFile(fileURL: r.url, filename: "lilith.wav", type: .wav))
+        // 捷徑通常在背景呼叫：這時不能用 GPU
+        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+        let r = try await Isla.shared.speak(text, background: !active)
+        return .result(value: IntentFile(fileURL: r.url, filename: "isla.wav", type: .wav))
     }
 }
 

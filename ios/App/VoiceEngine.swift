@@ -49,6 +49,8 @@ final class VoiceEngine {
     private var dftCos: [Float] = []     // [1024 * 513]，已乘上 Hann 窗
     private var dftSin: [Float] = []
     private var loaded: [String: MLModel] = [:]
+    /// 在背景（捷徑呼叫）時 iOS 不准用 GPU，只能用 CPU
+    var background = false
     private var loadOrder: [String] = []
     private var index: [Float] = []      // [indexN * dim]
     private var indexNorms: [Float] = []
@@ -213,11 +215,11 @@ final class VoiceEngine {
     }
 
     private func model(_ url: URL, function: String) throws -> MLModel {
-        let key = url.lastPathComponent + "/" + function
+        let key = url.lastPathComponent + "/" + function + (background ? "/cpu" : "/gpu")
         if let m = loaded[key] { return m }
         let cfg = MLModelConfiguration()
-        // 神經引擎（ANE）第一次編譯這麼大的模型會卡很久，先用 CPU＋GPU
-        cfg.computeUnits = .cpuAndGPU
+        // 神經引擎（ANE）第一次編譯這麼大的模型會卡很久，所以前景用 CPU＋GPU；背景不能用 GPU，只用 CPU
+        cfg.computeUnits = background ? .cpuOnly : .cpuAndGPU
         cfg.functionName = function
         let t = Date()
         print("[Isla] 載入 \(key)…")

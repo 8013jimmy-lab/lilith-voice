@@ -3,6 +3,11 @@ import AVFoundation
 
 enum BaseVoice {
     /// 回傳 16kHz 單聲道的底聲
+    /// 有中文字就用台灣中文的底聲（HsiaoChen），不然用 Aria
+    static func isChinese(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }
+    }
+
     static func speak(_ text: String) async throws -> [Float] {
         if let a = try? await aria(text), !a.isEmpty { return a }
         return try await system(text)
@@ -14,6 +19,7 @@ enum BaseVoice {
         guard !s.siteURL.isEmpty, !s.password.isEmpty,
               var c = URLComponents(string: s.siteURL.trimmingCharacters(in: .whitespaces) + "/api/aria") else { return [] }
         c.queryItems = [URLQueryItem(name: "text", value: text), URLQueryItem(name: "rate", value: String(s.rate))]
+        if isChinese(text) { c.queryItems?.append(URLQueryItem(name: "voice", value: "zh-TW-HsiaoChenNeural")) }
         guard let url = c.url else { return [] }
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.setValue(s.password, forHTTPHeaderField: "x-password")
@@ -35,13 +41,15 @@ enum BaseVoice {
     static func system(_ text: String) async throws -> [Float] {
         let utt = AVSpeechUtterance(string: text)
         // 優先用下載過的高品質女聲（Ava／Zoe 等 Premium），比較接近 Aria
-        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
+        let zh = isChinese(text)
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(zh ? "zh-TW" : "en") }
         func pick(_ q: AVSpeechSynthesisVoiceQuality) -> AVSpeechSynthesisVoice? {
             let f = voices.filter { $0.quality == q && $0.gender == .female }
             return f.first { $0.name.hasPrefix("Ava") } ?? f.first { $0.name.hasPrefix("Zoe") }
                 ?? f.first { $0.language == "en-US" } ?? f.first
         }
-        utt.voice = pick(.premium) ?? pick(.enhanced) ?? AVSpeechSynthesisVoice(language: "en-US")
+        utt.voice = pick(.premium) ?? pick(.enhanced) ?? voices.first { $0.gender == .female }
+            ?? AVSpeechSynthesisVoice(language: zh ? "zh-TW" : "en-US")
         print("[Isla] 底聲：\(utt.voice?.name ?? "?")（\(utt.voice?.quality == .premium ? "Premium" : utt.voice?.quality == .enhanced ? "Enhanced" : "預設")）")
         utt.rate = AVSpeechUtteranceDefaultSpeechRate * 0.95
         let job = SystemSpeech()
