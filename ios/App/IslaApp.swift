@@ -1,12 +1,16 @@
 // App 畫面：設定、試聽
 import AVFoundation
 import SwiftUI
+import UserNotifications
 
 @main
 struct IslaApp: App {
     init() {
         // 一啟動就把音訊類別設成「播放」，背景被捷徑叫起來時才比較容易被允許出聲
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        // App 開著的時候，通知也只放聲音、不跳橫幅
+        UNUserNotificationCenter.current().delegate = NotifyDelegate.shared
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
     var body: some Scene {
@@ -87,5 +91,14 @@ struct ContentView: View {
         } catch {
             status = "失敗：\(error.localizedDescription)"
         }
+    }
+}
+
+/// App 在前景時收到自己的通知：只播聲音
+final class NotifyDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let shared = NotifyDelegate()
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.sound])
     }
 }

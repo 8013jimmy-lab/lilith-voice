@@ -23,6 +23,8 @@ actor Isla {
         let url: URL
         let seconds: Double
         let timing: String
+        let samples: [Float]
+        let sr: Int
     }
 
     func speak(_ text: String, background: Bool = false) async throws -> Result {
@@ -41,7 +43,8 @@ actor Isla {
         cleanOld(except: url)
         let f = { (a: Date, b: Date) in String(format: "%.1f", b.timeIntervalSince(a)) }
         return Result(url: url, seconds: Double(out.count) / Double(e.config.sr),
-                      timing: "載入 \(f(t0, t1))s・底聲 \(f(t1, t2))s・換聲 \(f(t2, t3))s")
+                      timing: "載入 \(f(t0, t1))s・底聲 \(f(t1, t2))s・換聲 \(f(t2, t3))s",
+                      samples: out, sr: e.config.sr)
     }
 
     private func cleanOld(except keep: URL) {
