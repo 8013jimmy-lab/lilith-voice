@@ -7,7 +7,8 @@ actor Isla {
 
     private func loadEngine() throws -> VoiceEngine {
         if let e = engine { return e }
-        guard let dir = Bundle.main.url(forResource: "Models", withExtension: nil) else {
+        // Models 是藍色資料夾參照時會在這裡；如果 Xcode 把檔案攤平放進 App，就直接在 App 根目錄找
+        guard let dir = Bundle.main.url(forResource: "Models", withExtension: nil) ?? Bundle.main.resourceURL else {
             throw VoiceError.missing("Models 資料夾")
         }
         let e = try VoiceEngine(modelDir: dir)

@@ -62,10 +62,16 @@ final class VoiceEngine {
             return u
         }
         config = try JSONDecoder().decode(VoiceConfig.self, from: Data(contentsOf: try file("config.json")))
-        contentvecURL = try Self.compiled(try file("ContentVec.mlpackage"), name: "ContentVec")
-        voiceURL = try Self.compiled(try file("IslaVoice.mlpackage"), name: "IslaVoice")
+        // Xcode 可能已經把 .mlpackage 編譯成 .mlmodelc；沒有的話在手機上編譯
+        func mlmodel(_ name: String) throws -> URL {
+            let c = modelDir.appendingPathComponent("\(name).mlmodelc")
+            if FileManager.default.fileExists(atPath: c.path) { return c }
+            return try Self.compiled(try file("\(name).mlpackage"), name: name)
+        }
+        contentvecURL = try mlmodel("ContentVec")
+        voiceURL = try mlmodel("IslaVoice")
         if config.pitch == "rmvpe" {
-            pitchURL = try Self.compiled(try file("Pitch.mlpackage"), name: "Pitch")
+            pitchURL = try mlmodel("Pitch")
             let raw = try Data(contentsOf: try file("mel.bin"))
             melBasis = [Float](repeating: 0, count: Self.nMels * Self.nBins)
             _ = melBasis.withUnsafeMutableBytes { raw.copyBytes(to: $0) }
