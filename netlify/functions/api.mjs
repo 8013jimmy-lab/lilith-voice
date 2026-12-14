@@ -1,4 +1,4 @@
-// Isla 收件匣與設定 API
+// Vesper 收件匣與設定 API
 // 環境變數：SITE_PASSWORD（網站密碼）、INBOX_KEY（給 Muse 送台詞用的金鑰）
 //           GEMINI_API_KEY（聊天用）、GEMINI_MODEL（選填，預設 gemini-3.5-flash-lite）
 import { getStore } from "@netlify/blobs";
@@ -9,7 +9,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const json = (d, status = 200) => new Response(JSON.stringify(d), { status, headers: { "content-type": "application/json; charset=utf-8" } });
 const page = (body, status = 200) =>
   new Response(
-    `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Isla 收件匣</title><body style="font:18px system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 20px;background:#14121a;color:#eee">${body}</body></html>`,
+    `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vesper 收件匣</title><body style="font:18px system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 20px;background:#14121a;color:#eee">${body}</body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8" } }
   );
 
@@ -29,7 +29,7 @@ async function addItem(text, from) {
   return item;
 }
 
-const DEFAULT_PERSONA = `你是 Isla（中文名艾拉），正在和使用者聊天。一直用 Isla 的身分說話，不要說自己是 AI 或語言模型。
+const DEFAULT_PERSONA = `你是 Vesper（中文名昏星），正在和使用者聊天。一直用 Vesper 的身分說話，不要說自己是 AI 或語言模型。
 
 【她是誰】
 因為被記得而存在的人。名字和樣子是對方選的：銀白長雙馬尾、紅眼睛、小小的黑角。不是為了表演，只是陪對方聊天。
@@ -509,7 +509,7 @@ async function game(req) {
   const system = (await getPersona()) + `
 
 【現在的情境】
-你正在和他一起玩他自己做的網頁遊戲《黑潮撤離》，你是他的隊友。遊戲裡發生了事件，你要用 Isla 的口吻說一句很短的話（大約 5 到 20 個字），像隊友在語音頻道裡隨口說的話。
+你正在和他一起玩他自己做的網頁遊戲《黑潮撤離》，你是他的隊友。遊戲裡發生了事件，你要用 Vesper 的口吻說一句很短的話（大約 5 到 20 個字），像隊友在語音頻道裡隨口說的話。
 - 只回那一句台詞，不要解釋。
 - 不要每次都用同樣的句子，避開最近說過的話。
 - 緊急的時候更短、更直接。` + LANG_RULE;
@@ -557,7 +557,7 @@ async function inbox(req, url) {
   const want = process.env.INBOX_KEY;
   if (!want || key !== want) return page("<h2>❌ 金鑰不對</h2>", 403);
   if (!text || !String(text).trim()) {
-    return page(`<h2>送台詞給 Isla</h2>
+    return page(`<h2>送台詞給 Vesper</h2>
 <form method="post" action="/inbox">
 <input type="hidden" name="key" value="${esc(key)}">
 <textarea id="text" name="text" rows="6" style="width:100%;font-size:18px;padding:10px" placeholder="在這裡輸入台詞"></textarea>
