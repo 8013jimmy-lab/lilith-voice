@@ -328,8 +328,11 @@ function shorten(t, factor = 1) {
   return out.length > MAX_CHARS_ * 1.5 ? out.slice(0, MAX_CHARS_) + (EN ? "." : "。") : out;
 }
 
-async function chat(text) {
+async function chat(text, opts = {}) {
+  const brief = !!opts.brief;
+  const ctx = String(opts.ctx || "").trim().slice(0, 2500);
   text = String(text || "").trim().slice(0, 2000);
+  if (brief && !text) text = EN ? "(Good morning. I just woke up.)" : "（早安，我剛起床。）";
   if (!text) throw new Error("沒有文字");
   const history = (await store().get("chat", { type: "json" })) || [];
   history.push({ role: "user", text, at: new Date().toISOString() });
@@ -355,7 +358,14 @@ async function chat(text) {
   const listRule = lists.length ? `\n\n【他的歌單】\n${lists.map((x) => `- ${x.title || "歌單"}：https://music.youtube.com/watch?list=${x.list}`).join("\n")}\n他要你放他的歌單、或從歌單挑歌時，直接用 website 工具打開對應網址（會直接開始播），不用先問。` : "";
   const liked = ((await store().get("songs", { type: "json" })) || []).slice(-30).map((x) => [x.title, x.author].filter(Boolean).join(" / ")).filter(Boolean);
   const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n他要你放歌、推薦歌或說「放我喜歡的」時，以這些為口味參考。` : "";
-  const system = (await getPersona()) + rule + fresh + taste + likedRule + listRule + sharedRule;
+  // 捷徑從手機帶來的今天／明天行事曆（Duet 也會把事情放進行事曆）
+  const ctxRule = ctx ? (EN
+      ? `\n\n【His calendar (from his phone, Taipei time)】\n${ctx}\nUse this when he asks what he has to do, or when it is relevant. Don't invent events that aren't listed.`
+      : `\n\n【他的行事曆（手機提供，台北時間）】\n${ctx}\n他問要做什麼、或跟這些有關時參考；沒列出的事不要編。`) : "";
+  const briefRule = !brief ? "" : (EN
+      ? `\n\n【Morning briefing】He just woke up and his wake-up song finished. In 2–4 short spoken sentences, gently tell him what he has today from the calendar above: most important or earliest first, with times said naturally. If nothing is scheduled, say so lightly. No lists, no greetings longer than a few words. This overrides the length rule.`
+      : `\n\n【早安簡報】他剛起床、起床歌剛放完。用兩到四句短短的話，溫柔地告訴他今天行事曆上要做的事：最重要或最早的先說，時間用說的。沒有行程就輕輕帶過。不要條列，打招呼幾個字就好。這一則不受字數限制。`);
+  const system = (await getPersona()) + rule + fresh + taste + likedRule + listRule + sharedRule + ctxRule + briefRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
@@ -414,7 +424,7 @@ ${didRule}`;
   if (!reply) by = "逾時";
   // 說出來的話不要有網址（連結另外給）
   if (reply) reply = reply.replace(/\(?https?:\/\/\S+\)?/g, "").replace(/\s+([，。,.!?！？])/g, "$1").trim();
-  reply = reply ? shorten(reply, extra.links.length ? 2.5 : 1) : "嗯……我剛剛恍神了。你再說一次？";
+  reply = reply ? shorten(reply, brief ? 4 : extra.links.length ? 2.5 : 1) : "嗯……我剛剛恍神了。你再說一次？";
   const msg = { role: "lilith", text: reply, at: new Date().toISOString(), by };
   if (extra.actions.length) msg.actions = extra.actions;
   if (extra.links.length) msg.links = extra.links;
@@ -554,11 +564,13 @@ export default async (req) => {
     }
 
     if (route === "chat") {
-      if (req.method === "GET" && !url.searchParams.get("text")) return json((await store().get("chat", { type: "json" })) || []);
+      if (req.method === "GET" && !url.searchParams.get("text") && !url.searchParams.get("brief")) return json((await store().get("chat", { type: "json" })) || []);
       if (req.method === "POST" || req.method === "GET") {
         // GET ?pw=密碼&text=內容 給 iPhone 捷徑用
-        const text = req.method === "GET" ? url.searchParams.get("text") : (await req.json()).text;
-        const msg = await chat(text);
+        const body = req.method === "POST" ? await req.json() : {};
+        const q = (k) => (req.method === "GET" ? url.searchParams.get(k) : body[k]);
+        const text = q("text");
+        const msg = await chat(text, { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true });
         // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
         let v = (await store().get("voice", { type: "json" })) || {};
         // 語音伺服器（Colab）關掉時不給 audio，免得捷徑卡在連不到的網址、後面的動作都沒做
