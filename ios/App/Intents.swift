@@ -63,7 +63,9 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
             try session.setActive(true)
         } catch {
             // 背景時有些情況不准壓低別人的聲音，改成跟其他聲音混在一起播
-            print("[Isla] 音訊工作階段（壓低音樂）失敗：\(error)，改用混音")
+            let code = (error as NSError).code
+            let fourCC = String(bytes: withUnsafeBytes(of: UInt32(truncatingIfNeeded: code).bigEndian, Array.init), encoding: .ascii) ?? "?"
+            print("[Isla] 音訊工作階段（壓低音樂）失敗：\(code) '\(fourCC)'，改用混音")
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try session.setActive(true)
         }

@@ -4,6 +4,11 @@ import SwiftUI
 
 @main
 struct IslaApp: App {
+    init() {
+        // 一啟動就把音訊類別設成「播放」，背景被捷徑叫起來時才比較容易被允許出聲
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+    }
+
     var body: some Scene {
         WindowGroup { ContentView() }
     }
