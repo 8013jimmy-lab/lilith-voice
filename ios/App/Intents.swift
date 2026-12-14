@@ -16,9 +16,11 @@ struct SpeakIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw VoiceError.badOutput("捷徑給的文字是空的（「文字」欄選錯變數了嗎？）") }
         // 捷徑通常在背景呼叫：這時不能用 GPU
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
-        let r = try await Isla.shared.speak(text, background: !active)
+        let r = try await Isla.shared.speak(clean, background: !active)
         return .result(value: IntentFile(fileURL: r.url, filename: "isla.wav", type: .wav))
     }
 }
