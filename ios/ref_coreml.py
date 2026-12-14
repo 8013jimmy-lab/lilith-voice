@@ -129,9 +129,12 @@ def convert(synth, cv, cfg, index, audio16, index_rate=0.75, pitch_shift=0, seed
     f0T[:p_len] = f0[:p_len]
     har = harmonic_source(f0T, cfg, rng).astype(np.float32)[None, None, :]
     noise = rng.standard_normal((1, cfg["inter"], T)).astype(np.float32)
+    args = (torch.from_numpy(phone), torch.from_numpy(pitch), torch.LongTensor([p_len]),
+            torch.from_numpy(noise), torch.from_numpy(har))
     with torch.no_grad():
-        out = synth(torch.from_numpy(phone), torch.from_numpy(pitch), torch.LongTensor([p_len]),
-                    torch.from_numpy(noise), torch.from_numpy(har))[0, 0].numpy()
+        # 跟轉換時一樣用 trace 跑（Applio 的 onnx 版 attention 只能在 trace 模式下執行）
+        traced = torch.jit.trace(synth, args, check_trace=False)
+        out = traced(*args)[0, 0].numpy()
     out = out[:p_len * cfg["upp"]]
     cut = cfg["sr"] * PAD // SR
     return out[cut:-cut] if len(out) > 2 * cut else out

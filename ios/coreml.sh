@@ -9,6 +9,7 @@ OUT=/content/lilith_coreml
 PY=$A/.venv/bin/python
 TEXT=${1:-"Hi, it's me. I'm running right on your phone now."}
 
+ONLY_TEST=${ONLY_TEST:-0}
 echo "=== 0/4 準備 Applio ==="
 [ -d $DRIVE/lilith_models/rvc ] || { echo "=== 錯誤：找不到 雲端硬碟/lilith_models/rvc，雲端硬碟有連接嗎？ ==="; exit 1; }
 CACHE=$DRIVE/lilith_cache/applio_env.tar
@@ -26,12 +27,17 @@ if ! $PY -c "import coremltools" 2>/dev/null; then
 fi
 $PY -c "import coremltools, torch; print('=== coremltools', coremltools.__version__, '/ torch', torch.__version__, '===')"
 
+if [ "$ONLY_TEST" = 1 ]; then
+  echo "=== 只重跑試聽（模型用雲端硬碟上已轉好的）==="
+  rm -rf $OUT && cp -r $DRIVE/lilith_coreml $OUT
+else
 echo "=== 1/4 轉換模型（約 10-20 分鐘）==="
 rm -rf $OUT && mkdir -p $OUT
 cd $A && $PY /content/lilith-voice/ios/export_coreml.py $OUT "$PTH" "$INDEX" || { echo "=== 轉換失敗，錯誤如下（截圖給 Claude）==="; grep -v "^===" /content/coreml.log | grep -E "Error|error|File \"/content/lilith|line [0-9]+, in (forward|_cast|convert)" | tail -8 | sed "s/^/=== /"; exit 1; }
 
 echo "=== 2/4 存到雲端硬碟 ==="
 rm -rf $DRIVE/lilith_coreml && cp -r $OUT $DRIVE/lilith_coreml
+fi
 
 echo "=== 3/4 Aria 念底聲 ==="
 cd /content
