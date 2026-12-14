@@ -1,5 +1,6 @@
 // 給「捷徑」用的動作：輸入文字，回傳Isla 念的聲音檔
 import AppIntents
+import AVFoundation
 import UIKit
 import UniformTypeIdentifiers
 
@@ -25,9 +26,61 @@ struct SpeakIntent: AppIntent {
     }
 }
 
+/// 念出來就馬上往下走：聲音在背景繼續播，捷徑可以同時「顯示結果」當字幕。
+/// 需要在 Xcode 開 Background Modes → Audio，不然 App 一到背景聲音就停。
+struct SpeakAndPlayIntent: AppIntent {
+    static let title: LocalizedStringResource = "Isla 念出來"
+    static let description = IntentDescription("用 Isla 的聲音念出文字並直接播放，不等播完就繼續下一個動作（可以同時顯示字幕）。")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "文字")
+    var text: String
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("用 Isla 的聲音念出來 \(\.$text)")
+    }
+
+    func perform() async throws -> some IntentResult {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw VoiceError.badOutput("捷徑給的文字是空的（「文字」欄選錯變數了嗎？）") }
+        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+        let r = try await Isla.shared.speak(clean, background: !active)
+        try await IslaPlayer.shared.play(r.url)
+        return .result()
+    }
+}
+
+/// 在背景播放 Isla 的聲音（播完自動把音樂還給其他 App）
+@MainActor
+final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
+    static let shared = IslaPlayer()
+    private var player: AVAudioPlayer?
+
+    func play(_ url: URL) throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try session.setActive(true)
+        player?.stop()
+        let p = try AVAudioPlayer(contentsOf: url)
+        p.delegate = self
+        p.prepareToPlay()
+        guard p.play() else { throw VoiceError.badOutput("播放失敗") }
+        player = p
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            self.player = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+}
+
 struct IslaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: SpeakIntent(), phrases: ["用 \(.applicationName) 說話"],
                     shortTitle: "Isla 說話", systemImageName: "waveform")
+        AppShortcut(intent: SpeakAndPlayIntent(), phrases: ["用 \(.applicationName) 念出來"],
+                    shortTitle: "Isla 念出來", systemImageName: "speaker.wave.2")
     }
 }
