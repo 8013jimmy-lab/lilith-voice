@@ -83,7 +83,7 @@ def build(prompt, chance, bed=False):
     t = U()
     A.append(act("is.workflow.actions.gettext", UUID=t, WFTextActionText=prompt))
     enc = U()
-    A.append(act("is.workflow.actions.urlencode", UUID=enc, WFEncodeMode="Encode", WFInput=att(out(t, "Text"))))
+    A.append(act("is.workflow.actions.urlencode", UUID=enc, WFEncodeMode="Encode", WFInput=tok(out(t, "Text"))))
     c = U()
     A.append(act("is.workflow.actions.downloadurl", UUID=c, WFHTTPMethod="GET",
                  WFURL=tok(f"{SITE}/api/chat?pw=", var("密碼"), "&text=", out(enc, "URL Encoded Text"))))

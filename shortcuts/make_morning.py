@@ -92,7 +92,7 @@ cb = U()
 A.append(act("is.workflow.actions.text.combine", UUID=cb, WFTextSeparator="New Lines",
              text=att(out(rend, "Repeat Results"))))
 enc = U()
-A.append(act("is.workflow.actions.urlencode", UUID=enc, WFEncodeMode="Encode", WFInput=att(out(cb, "Combined Text"))))
+A.append(act("is.workflow.actions.urlencode", UUID=enc, WFEncodeMode="Encode", WFInput=tok(out(cb, "Combined Text"))))
 
 # 5. 請她說今天要做的事
 c = U()
