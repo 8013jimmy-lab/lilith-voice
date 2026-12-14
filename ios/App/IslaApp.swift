@@ -25,6 +25,7 @@ struct ContentView: View {
     @State private var indexRate = Double(Settings.shared.indexRate)
     @State private var rate = Double(Settings.shared.rate)
     @State private var pitch = Settings.shared.pitch
+    @State private var subLead = Settings.shared.subLead
     @State private var text = "Hi, it's me. I'm running right on your phone now."
     @State private var status = "還沒試聽"
     @State private var busy = false
@@ -52,6 +53,13 @@ struct ContentView: View {
                     LabeledContent("語速 \(Int(rate))%") {
                         Slider(value: $rate, in: -30...30, step: 5) { _ in Settings.shared.rate = Int(rate) }
                     }
+                }
+                Section {
+                    LabeledContent(subLead >= 0 ? "提早 \(String(format: "%.1f", subLead)) 秒" : "延後 \(String(format: "%.1f", -subLead)) 秒") {
+                        Slider(value: $subLead, in: -1...1.5, step: 0.1) { _ in Settings.shared.subLead = subLead }
+                    }
+                } header: { Text("字幕時間（通知念）") } footer: {
+                    Text("字幕比她的聲音慢就往右拉，太快就往左拉。")
                 }
                 Section {
                     TextField("網站網址", text: $siteURL)

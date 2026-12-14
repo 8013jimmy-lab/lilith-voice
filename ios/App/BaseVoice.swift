@@ -108,6 +108,11 @@ final class Settings: @unchecked Sendable {
         get { d.object(forKey: "pitch") as? Double ?? 0 }
         set { d.set(newValue, forKey: "pitch") }
     }
+    /// 字幕提早幾秒跳（負的就是延後）
+    var subLead: Double {
+        get { d.object(forKey: "subLead") as? Double ?? 0.4 }
+        set { d.set(newValue, forKey: "subLead") }
+    }
     var rate: Int {
         get { d.object(forKey: "rate") as? Int ?? -5 }
         set { d.set(newValue, forKey: "rate") }

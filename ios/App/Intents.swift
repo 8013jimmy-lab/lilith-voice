@@ -206,8 +206,8 @@ enum NotifySound {
 
     /// 估每句開始的秒數：先找出所有「停頓」，每個句子交界照字數比例猜位置，
     /// 再挑離猜測最近的那個停頓（不是最安靜的，免得被句子中間的逗號騙走）
-    /// 通知從排程到真的跳出來會慢一點，所以字幕提早這麼多秒排
-    static let lead = 0.8
+    /// 通知從排程到真的跳出來會慢一點，所以字幕提早排（App 裡可以調）
+    static var lead: Double { Settings.shared.subLead }
 
     static func lineTimes(_ a: [Float], sr: Int, lines: [String]) -> [Double] {
         guard lines.count > 1 else { return [0] }
