@@ -58,8 +58,13 @@ go = U()
 A.append(act("is.workflow.actions.getvalueforkey", UUID=go, WFInput=att(out(m, "Contents of URL")),
              WFDictionaryKey="go", WFGetDictionaryValueType="Value"))
 g = U()
-A.append(act("is.workflow.actions.conditional", GroupingIdentifier=g, WFControlFlowMode=0, WFCondition=4,
-             WFConditionalActionString="no", WFInput={"Type": "Variable", "Variable": att(out(go, "Dictionary Value"))}))
+go_text = dict(out(go, "Dictionary Value"), Aggrandizements=[{"Type": "WFCoercionVariableAggrandizement",
+                                                             "CoercionItemClass": "WFStringContentItem"}])
+cond = {"WFCondition": 4, "WFConditionalActionString": "no",
+        "WFInput": {"Type": "Variable", "Variable": att(go_text)}}
+A.append(act("is.workflow.actions.conditional", GroupingIdentifier=g, WFControlFlowMode=0, **cond,
+             WFConditions={"Value": {"WFActionParameterFilterPrefix": 1, "WFActionParameterFilterTemplates": [cond]},
+                           "WFSerializationType": "WFContentPredicateTableTemplate"}))
 A.append(act("is.workflow.actions.exit"))
 A.append(act("is.workflow.actions.conditional", GroupingIdentifier=g, WFControlFlowMode=2, UUID=U()))
 
