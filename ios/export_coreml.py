@@ -141,6 +141,57 @@ def load_contentvec():
     return Feats(hub).eval()
 
 
+# ---------- 音高（RMVPE）----------
+
+MEL_HOP, MEL_FFT, N_MELS = 160, 1024, 128
+
+
+def mel_frames(sec):
+    """sec 秒的聲音 → RMVPE 要的 mel 格數（補到 32 的倍數）"""
+    n = sec * SR16 // MEL_HOP + 1
+    return (n + 31) // 32 * 32
+
+
+class PitchCore(torch.nn.Module):
+    def __init__(self, e2e):
+        super().__init__()
+        self.m = e2e
+
+    def forward(self, mel):
+        return self.m(mel)
+
+
+def load_rmvpe():
+    from rvc.lib.predictors.RMVPE import E2E
+
+    path = os.path.join("rvc", "models", "predictors", "rmvpe.pt")
+    if not os.path.exists(path):
+        from rvc.lib.tools.http_download import download_http
+
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        download_http("https://huggingface.co/IAHispano/Applio/resolve/main/Resources/predictors/rmvpe.pt", path)
+    m = E2E(4, 1, (2, 2))
+    m.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    return PitchCore(m.eval().float()).eval()
+
+
+def mel_basis():
+    from librosa.filters import mel
+
+    return mel(sr=SR16, n_fft=MEL_FFT, n_mels=N_MELS, fmin=30, fmax=8000, htk=True).astype(np.float32)
+
+
+def export_pitch(out, tmp):
+    import coremltools as ct
+
+    print("=== 轉換 RMVPE（聽音高）===", flush=True)
+    pm = load_rmvpe()
+    convert_buckets(pm, lambda s: (torch.randn(1, N_MELS, mel_frames(s)),),
+                    lambda s: [ct.TensorType(name="mel", shape=(1, N_MELS, mel_frames(s)))],
+                    "hidden", os.path.join(out, "Pitch.mlpackage"), tmp)
+    mel_basis().tofile(os.path.join(out, "mel.bin"))
+
+
 # ---------- 轉換 ----------
 
 def convert_buckets(model, make_inputs, ct_inputs, out_name, out_path, tmp):
@@ -184,12 +235,23 @@ def main():
     import coremltools as ct
 
     patch_coremltools()
-    out, pth = sys.argv[1], sys.argv[2]
-    index = sys.argv[3] if len(sys.argv) > 3 else ""
+    only_pitch = "--only-pitch" in sys.argv
+    args = [a for a in sys.argv[1:] if a != "--only-pitch"]
+    out, pth = args[0], args[1]
+    index = args[2] if len(args) > 2 else ""
     os.makedirs(out, exist_ok=True)
     tmp = os.path.join("/content", "coreml_tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
+    if only_pitch:
+        export_pitch(out, tmp)
+        cfg_path = os.path.join(out, "config.json")
+        info = json.load(open(cfg_path))
+        info["pitch"] = "rmvpe"
+        json.dump(info, open(cfg_path, "w"), indent=2)
+        shutil.rmtree(tmp, ignore_errors=True)
+        print("=== 轉換完成 ===")
+        return
 
     print("=== 1/3 轉換 Isla 的音色（每種長度各一次，約 5-10 分鐘）===", flush=True)
     synth, info = load_synth(pth)
@@ -218,6 +280,9 @@ def main():
                     lambda s: [ct.TensorType(name="audio", shape=(1, s * SR16))],
                     "feats", os.path.join(out, "ContentVec.mlpackage"), tmp)
     del cv
+
+    export_pitch(out, tmp)
+    info["pitch"] = "rmvpe"
 
     print("=== 3/3 壓縮 index ===", flush=True)
     info["index_n"] = 0

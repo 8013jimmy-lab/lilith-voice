@@ -17,6 +17,7 @@ struct VoiceConfig: Decodable {
     let buckets: [Int]
     let index_n: Int?
     let index_dim: Int?
+    let pitch: String?
 }
 
 enum VoiceError: LocalizedError {
@@ -43,6 +44,10 @@ final class VoiceEngine {
     let config: VoiceConfig
     private let contentvecURL: URL
     private let voiceURL: URL
+    private var pitchURL: URL?
+    private var melBasis: [Float] = []   // [128 * 513]
+    private var dftCos: [Float] = []     // [1024 * 513]，已乘上 Hann 窗
+    private var dftSin: [Float] = []
     private var loaded: [String: MLModel] = [:]
     private var loadOrder: [String] = []
     private var index: [Float] = []      // [indexN * dim]
@@ -59,6 +64,23 @@ final class VoiceEngine {
         config = try JSONDecoder().decode(VoiceConfig.self, from: Data(contentsOf: try file("config.json")))
         contentvecURL = try Self.compiled(try file("ContentVec.mlpackage"), name: "ContentVec")
         voiceURL = try Self.compiled(try file("IslaVoice.mlpackage"), name: "IslaVoice")
+        if config.pitch == "rmvpe" {
+            pitchURL = try Self.compiled(try file("Pitch.mlpackage"), name: "Pitch")
+            let raw = try Data(contentsOf: try file("mel.bin"))
+            melBasis = [Float](repeating: 0, count: Self.nMels * Self.nBins)
+            _ = melBasis.withUnsafeMutableBytes { raw.copyBytes(to: $0) }
+            let n = Self.nFFT
+            dftCos = [Float](repeating: 0, count: n * Self.nBins)
+            dftSin = [Float](repeating: 0, count: n * Self.nBins)
+            for i in 0..<n {
+                let w = 0.5 - 0.5 * cos(2 * Double.pi * Double(i) / Double(n))
+                for k in 0..<Self.nBins {
+                    let a = 2 * Double.pi * Double(i * k % n) / Double(n)
+                    dftCos[i * Self.nBins + k] = Float(w * cos(a))
+                    dftSin[i * Self.nBins + k] = Float(w * sin(a))
+                }
+            }
+        }
 
         if let n = config.index_n, n > 0, let d = config.index_dim {
             let raw = try Data(contentsOf: try file("index.bin"))
@@ -102,8 +124,8 @@ final class VoiceEngine {
         let T = sec * 100
         var pLen = x.count / Self.hop
 
-        // 音高（YIN）
-        var f0 = Self.yin(x, pLen: pLen)
+        // 音高：有 RMVPE 模型就用它，不然用 YIN
+        var f0 = try (pitchURL != nil ? rmvpe(x, sec: sec, pLen: pLen) : Self.yin(x, pLen: pLen))
         if pitchShift != 0 {
             let k = pow(2, pitchShift / 12)
             for i in f0.indices { f0[i] *= k }
@@ -196,6 +218,93 @@ final class VoiceEngine {
 
     private static func provider(_ d: [String: MLFeatureValue]) throws -> MLFeatureProvider {
         try MLDictionaryFeatureProvider(dictionary: d)
+    }
+
+    // MARK: - 音高（RMVPE，跟 ref_coreml.py 的 rmvpe() 一樣）
+
+    private static let nFFT = 1024
+    private static let nBins = 513
+    private static let nMels = 128
+
+    private func rmvpe(_ x: [Float], sec: Int, pLen: Int) throws -> [Double] {
+        guard let url = pitchURL else { return [] }
+        var xin = x
+        xin += [Float](repeating: 0, count: sec * Self.sr16 - x.count)
+        let frames = xin.count / Self.hop + 1
+        var mel = melSpec(xin, frames: frames)          // [128][frames]
+        let T = (frames + 31) / 32 * 32
+        if T > frames {
+            // 時間軸反射補到 32 的倍數
+            var padded = [Float](repeating: 0, count: Self.nMels * T)
+            for m in 0..<Self.nMels {
+                for j in 0..<T {
+                    let src = j < frames ? j : 2 * (frames - 1) - j
+                    padded[m * T + j] = mel[m * frames + max(0, src)]
+                }
+            }
+            mel = padded
+        }
+        let pm = try model(url, function: "s\(sec)")
+        let out = try pm.prediction(from: try Self.provider([
+            "mel": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: mel, shape: [1, Self.nMels, T])),
+        ]))
+        guard let hv = out.featureValue(for: "hidden")?.multiArrayValue else { throw VoiceError.badOutput("hidden") }
+        let hidden = MLShapedArray<Float>(converting: hv).scalars   // [T * 360]
+        return Self.rmvpeDecode(hidden, frames: min(pLen, T))
+            + [Double](repeating: 0, count: max(0, pLen - T))
+    }
+
+    /// log-mel：1024 點 Hann 窗、每 160 點一格、前後反射補 512（DFT 用矩陣乘法算）
+    private func melSpec(_ x: [Float], frames: Int) -> [Float] {
+        let n = Self.nFFT, half = n / 2, bins = Self.nBins
+        var xp = [Float](repeating: 0, count: x.count + n)
+        for i in 0..<x.count { xp[half + i] = x[i] }
+        for i in 1...half {
+            xp[half - i] = x[min(i, x.count - 1)]
+            xp[half + x.count - 1 + i] = x[max(0, x.count - 1 - i)]
+        }
+        var framed = [Float](repeating: 0, count: frames * n)
+        for f in 0..<frames {
+            framed.withUnsafeMutableBufferPointer { dst in
+                xp.withUnsafeBufferPointer { src in
+                    (dst.baseAddress! + f * n).update(from: src.baseAddress! + f * Self.hop, count: n)
+                }
+            }
+        }
+        var re = [Float](repeating: 0, count: frames * bins)
+        var im = [Float](repeating: 0, count: frames * bins)
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, Int32(frames), Int32(bins), Int32(n),
+                    1, framed, Int32(n), dftCos, Int32(bins), 0, &re, Int32(bins))
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, Int32(frames), Int32(bins), Int32(n),
+                    1, framed, Int32(n), dftSin, Int32(bins), 0, &im, Int32(bins))
+        var mag = [Float](repeating: 0, count: frames * bins)
+        for i in 0..<mag.count { mag[i] = sqrtf(re[i] * re[i] + im[i] * im[i]) }
+        var mel = [Float](repeating: 0, count: Self.nMels * frames)
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(Self.nMels), Int32(frames), Int32(bins),
+                    1, melBasis, Int32(bins), mag, Int32(bins), 0, &mel, Int32(frames))
+        for i in 0..<mel.count { mel[i] = logf(max(mel[i], 1e-5)) }
+        return mel
+    }
+
+    static func rmvpeDecode(_ hidden: [Float], frames: Int, thred: Float = 0.03) -> [Double] {
+        let c = 360
+        var f0 = [Double](repeating: 0, count: frames)
+        for t in 0..<frames {
+            let row = t * c
+            var best = 0
+            var mx: Float = -1
+            for k in 0..<c where hidden[row + k] > mx { mx = hidden[row + k]; best = k }
+            if mx <= thred { continue }
+            var num = 0.0, den = 0.0
+            for k in max(0, best - 4)...min(c - 1, best + 4) {
+                let w = Double(hidden[row + k])
+                num += w * (20 * Double(k) + 1997.3794084376191)
+                den += w
+            }
+            guard den > 0 else { continue }
+            f0[t] = 10 * pow(2, (num / den) / 1200)
+        }
+        return f0
     }
 
     // MARK: - 音高（YIN，每 10ms 一格）

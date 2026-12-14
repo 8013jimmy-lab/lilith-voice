@@ -9,7 +9,7 @@
 1. **底聲**：App 向網站 `/api/aria` 要 Aria 念的 WAV（Azure 語音，金鑰只放在 Netlify）。拿不到時改用 iPhone 內建英文語音。
 2. **換聲**（`App/VoiceEngine.swift`）：
    - `ContentVec.mlpackage`：聽懂內容
-   - 音高：YIN，直接用 Swift 算（不需要模型）
+   - `Pitch.mlpackage`：RMVPE 音高（mel 頻譜在 Swift 算）；沒有這個檔時退回 YIN
    - `IslaVoice.mlpackage`：Isla 的音色。NSF 正弦波音源和亂數改在 Swift 算，模型裡沒有亂數
    - `index.bin`：加強像她的程度
    - 兩個模型都按長度分成幾個 function（s3、s4、s6…秒），聲音補零到最接近的長度

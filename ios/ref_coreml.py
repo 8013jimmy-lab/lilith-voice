@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from export_coreml import load_synth, load_contentvec  # noqa: E402
+from export_coreml import load_synth, load_contentvec, load_rmvpe, mel_frames  # noqa: E402
 
 SR = 16000
 HOP = 160
@@ -93,6 +93,52 @@ def swift_f0(x, p_len):
         return np.zeros(p_len)
     f0 = np.exp2(np.interp(tt, ts[voiced], np.log2(pitch[voiced])))
     f0[np.interp(tt, ts, conf, left=0, right=0) < 0.5] = 0.0
+    return f0
+
+
+_RMVPE = {}
+
+
+def mel_spec(x, basis):
+    """RMVPE 的 log-mel（跟 VoiceEngine.swift 的 melSpec() 一樣）：1024 點、每 160 點一格、前後反射補 512。"""
+    n, hop = 1024, 160
+    xp = np.pad(x.astype(np.float64), (n // 2, n // 2), mode="reflect")
+    frames = 1 + len(x) // hop
+    idx = np.arange(n)[None, :] + hop * np.arange(frames)[:, None]
+    w = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n)
+    spec = np.abs(np.fft.rfft(xp[idx] * w, axis=1))           # [frames, 513]
+    return np.log(np.maximum(basis.astype(np.float64) @ spec.T, 1e-5))  # [128, frames]
+
+
+def rmvpe_decode(hidden, thred=0.03):
+    cents_map = np.pad(20 * np.arange(360) + 1997.3794084376191, (4, 4))
+    center = np.argmax(hidden, axis=1) + 4
+    sal = np.pad(hidden, ((0, 0), (4, 4)))
+    idx = center[:, None] + np.arange(-4, 5)[None, :]
+    local = sal[np.arange(len(sal))[:, None], idx]
+    cents = (local * cents_map[idx]).sum(1) / np.maximum(local.sum(1), 1e-12)
+    cents[hidden.max(1) <= thred] = 0
+    f0 = 10 * 2 ** (cents / 1200)
+    f0[cents == 0] = 0
+    return f0
+
+
+def rmvpe(x, p_len, model_dir=None, buckets=None):
+    """手機版的 RMVPE 流程：補零到固定長度 → mel → 模型 → 解碼。"""
+    if "m" not in _RMVPE:
+        _RMVPE["m"] = load_rmvpe()
+        _RMVPE["basis"] = np.fromfile(os.path.join(_RMVPE["dir"], "mel.bin"), dtype=np.float32).reshape(128, 513)
+    sec = next(s for s in _RMVPE["buckets"] if s * SR >= len(x))
+    xin = np.zeros(sec * SR)
+    xin[:len(x)] = x
+    mel = mel_spec(xin, _RMVPE["basis"])
+    T = mel_frames(sec)
+    mel = np.pad(mel, ((0, 0), (0, T - mel.shape[1])), mode="reflect")
+    with torch.no_grad():
+        hidden = _RMVPE["m"](torch.from_numpy(mel.astype(np.float32))[None])[0].numpy()
+    f0 = rmvpe_decode(hidden[:p_len])
+    if len(f0) < p_len:
+        f0 = np.pad(f0, (0, p_len - len(f0)))
     return f0
 
 
@@ -179,10 +225,11 @@ if __name__ == "__main__":
     if cfg.get("index_n"):
         index = np.fromfile(os.path.join(model_dir, "index.bin"), dtype=np.float16)
         index = index.reshape(cfg["index_n"], cfg["index_dim"]).astype(np.float32)
+    _RMVPE["dir"], _RMVPE["buckets"] = model_dir, cfg["buckets"]
     synth, _ = load_synth(pth)
     cv = load_contentvec()
     audio, _ = librosa.load(src, sr=SR, mono=True)
-    for tag, fn in [("yin", yin), ("swift", swift_f0)]:
+    for tag, fn in [("rmvpe", rmvpe), ("swift", swift_f0)]:
         t = time.time()
         try:
             out = convert(synth, cv, cfg, index, audio, rate, shift, f0_fn=fn)
