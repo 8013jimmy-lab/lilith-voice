@@ -18,8 +18,14 @@ enum BaseVoice {
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.setValue(s.password, forHTTPHeaderField: "x-password")
         let (data, resp) = try await URLSession.shared.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200, data.count > 100 else { return [] }
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("aria.wav")
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200, data.count > 100 else {
+            print("[Isla] Aria 拿不到：\((resp as? HTTPURLResponse)?.statusCode ?? 0) \(String(data: data.prefix(200), encoding: .utf8) ?? "")")
+            return []
+        }
+        // Azure 回傳 WAV，Edge 回傳 MP3
+        let ext = (http.value(forHTTPHeaderField: "Content-Type") ?? "").contains("mpeg") ? "mp3" : "wav"
+        print("[Isla] 底聲：Aria（\(ext)）")
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("aria.\(ext)")
         try data.write(to: tmp)
         return try AudioIO.load16k(tmp)
     }

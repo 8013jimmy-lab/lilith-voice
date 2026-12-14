@@ -2,6 +2,7 @@
 // 環境變數：SITE_PASSWORD（網站密碼）、INBOX_KEY（給 Muse 送台詞用的金鑰）
 //           GEMINI_API_KEY（聊天用）、GEMINI_MODEL（選填，預設 gemini-3.5-flash-lite）
 import { getStore } from "@netlify/blobs";
+import { edgeSpeak } from "../lib/edge-tts.mjs";
 
 const store = () => getStore("lilith");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -675,11 +676,20 @@ export default async (req) => {
     // iPhone App 用的底聲：Azure 的 Aria 念出 WAV（金鑰只放在網站）
     if (route === "aria") {
       const key = process.env.AZURE_SPEECH_KEY, region = process.env.AZURE_SPEECH_REGION;
-      if (!key || !region) return json({ error: "網站還沒設定 AZURE_SPEECH_KEY / AZURE_SPEECH_REGION" }, 501);
       const text = String(url.searchParams.get("text") || "").slice(0, 1000);
       if (!text.trim()) return json({ error: "沒有文字" }, 400);
       const rate = Math.max(-50, Math.min(50, parseInt(url.searchParams.get("rate") || "-5", 10) || 0));
       const voice = url.searchParams.get("voice") || process.env.ARIA_VOICE || "en-US-AriaNeural";
+      // 沒有 Azure 金鑰：用 Edge 的朗讀服務（非官方，回傳 MP3）
+      if (!key || !region) {
+        try {
+          const mp3 = await edgeSpeak(text, { voice, rate });
+          return new Response(mp3, { headers: { "content-type": "audio/mpeg", "cache-control": "no-store" } });
+        } catch (e) {
+          console.log("edge tts failed:", e.message);
+          return json({ error: "Edge 朗讀失敗：" + e.message }, 502);
+        }
+      }
       const esc = (t) => t.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]);
       const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US"><voice name="${esc(voice)}"><prosody rate="${rate}%">${esc(text)}</prosody></voice></speak>`;
       const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
