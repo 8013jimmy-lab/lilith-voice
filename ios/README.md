@@ -2,17 +2,20 @@
 
 在 iPhone 上直接把 Aria 的英文換成 Isla 的聲音，不用開 Colab。
 
-## 架構
+## 架構（Core ML 版）
+
+微軟的 onnxruntime-swift-package-manager 在 2026-11 從 GitHub 消失，所以改用 Apple 內建的 Core ML，不用任何第三方套件。
 
 1. **底聲**：App 向網站 `/api/aria` 要 Aria 念的 WAV（Azure 語音，金鑰只放在 Netlify）。拿不到時改用 iPhone 內建英文語音。
-2. **換聲**：ONNX Runtime 在手機上跑三個模型
-   - `contentvec.onnx`：聽懂內容
-   - `swift.onnx`：偵測音高（很小，約 14k 參數）
-   - `lilith.onnx`：Isla 的音色
-   - `index.bin`：壓縮過的 index，加強像她的程度
-3. **捷徑**：App 提供「Isla 說話」動作，輸入文字、回傳 WAV，捷徑再用「播放聲音」播放。
+2. **換聲**（`App/VoiceEngine.swift`）：
+   - `ContentVec.mlpackage`：聽懂內容
+   - 音高：YIN，直接用 Swift 算（不需要模型）
+   - `IslaVoice.mlpackage`：Isla 的音色。NSF 正弦波音源和亂數改在 Swift 算，模型裡沒有亂數
+   - `index.bin`：加強像她的程度
+   - 兩個模型都按長度分成幾個 function（s3、s4、s6…秒），聲音補零到最接近的長度
+3. **捷徑**：App 提供「Isla 說話」動作，輸入文字、回傳 WAV。
 
-`ref_infer.py` 是 Python 版的標準答案，步驟和 `App/VoiceEngine.swift` 一一對應。
+`ref_coreml.py` 是 Python 版的標準答案，步驟和 `VoiceEngine.swift` 一一對應。
 
 ## 步驟
 
@@ -22,20 +25,19 @@
 from google.colab import drive
 drive.mount('/content/drive')
 !rm -rf /content/lilith-voice && git clone -q https://github.com/8013jimmy-lab/lilith-voice /content/lilith-voice
-!bash /content/lilith-voice/ios/export.sh 2>&1 | tee /content/ios_export.log | grep --line-buffered "==="
+!bash /content/lilith-voice/ios/coreml.sh 2>&1 | tee /content/coreml.log | grep --line-buffered "==="
 ```
 
-結果在 `雲端硬碟/lilith_ios/`，先聽 `test_lilith.wav`。
+結果在 `雲端硬碟/lilith_coreml/`，先聽裡面的 `test_*.wav`。
 
 ### 2. 建立 Xcode 專案
 
-1. Xcode → File → New → Project → **iOS App**。名稱 `Isla`，Interface 選 **SwiftUI**，Language 選 **Swift**。
+1. Xcode → File → New → Project → **iOS App**，Interface 選 **SwiftUI**，Language 選 **Swift**。
 2. Team 選你的 Apple ID（沒有就按 Add Account 登入）。
-3. 刪掉 Xcode 自動產生的 `ContentView.swift` 和 `LilithApp.swift`（移到垃圾桶）。
+3. 刪掉 Xcode 自動產生的 `ContentView.swift` 和 App 主檔（移到垃圾桶）。
 4. 把 `ios/App/` 裡的 6 個 `.swift` 檔拖進專案，勾選「Copy items if needed」。
-5. File → Add Package Dependencies，貼上 `https://github.com/microsoft/onnxruntime-swift-package-manager`，加入 **onnxruntime**。
-6. 把雲端硬碟的 `lilith_ios` 資料夾下載到 Mac，改名成 **Models**（可以刪掉裡面的 `test_lilith.wav`），拖進專案，選 **Create folder references**（會是藍色資料夾），Target 要勾 Isla。
-7. 如果出現一堆 Swift 6 / concurrency 錯誤：點專案 → Build Settings → 搜尋 `Swift Language Version` → 改成 **Swift 5**；搜尋 `Default Actor Isolation` → 改成 **nonisolated**。
+5. 把雲端硬碟的 `lilith_coreml` 資料夾下載到 Mac，改名成 **Models**（可以刪掉 `test_*.wav`），拖進專案，選 **Create folder references**（會是藍色資料夾），Target 要勾。第一次說話時 App 會在手機上編譯模型，要等一下。
+6. 如果出現一堆 Swift 6 / concurrency 錯誤：點專案 → Build Settings → 搜尋 `Swift Language Version` → 改成 **Swift 5**；搜尋 `Default Actor Isolation` → 改成 **nonisolated**。
 
 ### 3. 裝到 iPhone
 

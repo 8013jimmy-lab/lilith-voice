@@ -1,5 +1,7 @@
 [build]
   publish = "site"
+  # 只有網站相關的檔案改了才重新部署（只改 ios/、腳本時跳過，省 credits）
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- site netlify package.json"
   functions = "netlify/functions"
 
 [functions]

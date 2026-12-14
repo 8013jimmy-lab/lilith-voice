@@ -1,11 +1,20 @@
-// Isla 的換聲引擎：在 iPhone 上把一段聲音換成她的音色。
-// 步驟跟 ios/ref_infer.py 一模一樣（那是 Python 版的標準答案）。
+// Isla 的換聲引擎（Core ML 版）：在 iPhone 上把一段聲音換成她的音色。
+// 步驟跟 ios/ref_coreml.py 一模一樣（那是 Python 版的標準答案）。
 import Accelerate
+import CoreML
+import CryptoKit
 import Foundation
-import onnxruntime_objc
 
 struct VoiceConfig: Decodable {
     let sr: Int
+    let hidden: Int
+    let upp: Int
+    let inter: Int
+    let sine_amp: Double
+    let noise_std: Double
+    let har_w: Double
+    let har_b: Double
+    let buckets: [Int]
     let index_n: Int?
     let index_dim: Int?
 }
@@ -24,38 +33,35 @@ enum VoiceError: LocalizedError {
 final class VoiceEngine {
     static let sr16 = 16000
     private static let hop = 160
-    private static let swiftHop = 256
-    private static let f0Min: Float = 50
-    private static let f0Max: Float = 1100
+    private static let f0Min: Double = 50
+    private static let f0Max: Double = 1100
+    private static let yinW = 640
+    private static let tauMin = 14     // 16000 / 1100
+    private static let tauMax = 320    // 16000 / 50
+    private static let yinTh = 0.15
 
     let config: VoiceConfig
-    private let env: ORTEnv
-    private let contentvec: ORTSession
-    private let swiftF0: ORTSession
-    private let generator: ORTSession
+    private let contentvecURL: URL
+    private let voiceURL: URL
+    private var loaded: [String: MLModel] = [:]
+    private var loadOrder: [String] = []
     private var index: [Float] = []      // [indexN * dim]
     private var indexNorms: [Float] = []
     private var indexN = 0
     private var dim = 768
 
     init(modelDir: URL) throws {
-        func path(_ name: String) throws -> String {
+        func file(_ name: String) throws -> URL {
             let u = modelDir.appendingPathComponent(name)
             guard FileManager.default.fileExists(atPath: u.path) else { throw VoiceError.missing(name) }
-            return u.path
+            return u
         }
-        let cfgData = try Data(contentsOf: URL(fileURLWithPath: try path("config.json")))
-        config = try JSONDecoder().decode(VoiceConfig.self, from: cfgData)
-        env = try ORTEnv(loggingLevel: .warning)
-        let opts = try ORTSessionOptions()
-        try opts.setIntraOpNumThreads(Int32(max(2, ProcessInfo.processInfo.activeProcessorCount - 2)))
-        try opts.setGraphOptimizationLevel(.all)
-        contentvec = try ORTSession(env: env, modelPath: try path("contentvec.onnx"), sessionOptions: opts)
-        swiftF0 = try ORTSession(env: env, modelPath: try path("swift.onnx"), sessionOptions: opts)
-        generator = try ORTSession(env: env, modelPath: try path("lilith.onnx"), sessionOptions: opts)
+        config = try JSONDecoder().decode(VoiceConfig.self, from: Data(contentsOf: try file("config.json")))
+        contentvecURL = try Self.compiled(try file("ContentVec.mlpackage"), name: "ContentVec")
+        voiceURL = try Self.compiled(try file("IslaVoice.mlpackage"), name: "IslaVoice")
 
         if let n = config.index_n, n > 0, let d = config.index_dim {
-            let raw = try Data(contentsOf: URL(fileURLWithPath: try path("index.bin")))
+            let raw = try Data(contentsOf: try file("index.bin"))
             var halfs = [UInt16](repeating: 0, count: n * d)
             _ = halfs.withUnsafeMutableBytes { raw.copyBytes(to: $0) }
             index = halfs.map { Float(Float16(bitPattern: $0)) }
@@ -69,96 +75,222 @@ final class VoiceEngine {
         }
     }
 
+    /// 最長一次處理幾秒（扣掉前後補邊）
+    var maxSeconds: Int { (config.buckets.last ?? 24) - 2 }
+
     /// 16kHz 單聲道的聲音 → Isla 的聲音（取樣率 config.sr）
-    func convert(_ audio16: [Float], indexRate: Float = 0.75, pitchShift: Float = 0) throws -> [Float] {
+    func convert(_ audio16: [Float], indexRate: Float = 0.75, pitchShift: Double = 0) throws -> [Float] {
+        let maxLen = maxSeconds * Self.sr16
+        guard audio16.count > maxLen else { return try convertOne(audio16, indexRate: indexRate, pitchShift: pitchShift) }
+        // 太長就平均切段，各自換聲再接起來
+        let parts = (audio16.count + maxLen - 1) / maxLen
+        let size = (audio16.count + parts - 1) / parts
+        var out: [Float] = []
+        for p in 0..<parts {
+            let a = p * size, b = min(audio16.count, a + size)
+            out += try convertOne(Array(audio16[a..<b]), indexRate: indexRate, pitchShift: pitchShift)
+        }
+        return out
+    }
+
+    private func convertOne(_ audio16: [Float], indexRate: Float, pitchShift: Double) throws -> [Float] {
         let pad = Self.sr16
         let x = Self.reflectPad(audio16, pad)
+        guard let sec = config.buckets.first(where: { $0 * Self.sr16 >= x.count }) else {
+            throw VoiceError.badOutput("太長了（\(x.count / Self.sr16) 秒）")
+        }
+        let T = sec * 100
         var pLen = x.count / Self.hop
 
-        var f0 = try pitch(x, pLen: pLen)
+        // 音高（YIN）
+        var f0 = Self.yin(x, pLen: pLen)
         if pitchShift != 0 {
-            let k = powf(2, pitchShift / 12)
+            let k = pow(2, pitchShift / 12)
             for i in f0.indices { f0[i] *= k }
         }
 
         // ContentVec：聽懂說了什麼
-        let (featsRaw, frames) = try runFloat(contentvec, input: "audio", data: x, shape: [1, x.count], output: "feats")
-        guard frames.count == 3 else { throw VoiceError.badOutput("feats \(frames)") }
-        let f = frames[1], d = frames[2]
-        var feats = blendIndex(featsRaw, frames: f, dim: d, rate: indexRate)
-        // 每格複製成兩格（20ms → 10ms）
-        var up = [Float](repeating: 0, count: f * 2 * d)
-        for i in 0..<f {
-            for r in 0..<2 {
-                up.withUnsafeMutableBufferPointer { dst in
-                    feats.withUnsafeBufferPointer { src in
-                        (dst.baseAddress! + (i * 2 + r) * d).update(from: src.baseAddress! + i * d, count: d)
-                    }
+        var xin = x
+        xin += [Float](repeating: 0, count: sec * Self.sr16 - x.count)
+        let cv = try model(contentvecURL, function: "s\(sec)")
+        let cvOut = try cv.prediction(from: try Self.provider([
+            "audio": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: xin, shape: [1, xin.count])),
+        ]))
+        guard let fv = cvOut.featureValue(for: "feats")?.multiArrayValue else { throw VoiceError.badOutput("feats") }
+        let featsArr = MLShapedArray<Float>(converting: fv)
+        guard featsArr.shape.count == 3 else { throw VoiceError.badOutput("feats \(featsArr.shape)") }
+        let d = featsArr.shape[2]
+        let f = min(featsArr.shape[1], pLen / 2 + 1)
+        let feats = blendIndex(Array(featsArr.scalars[0..<(f * d)]), frames: f, dim: d, rate: indexRate)
+        pLen = min(pLen, f * 2)
+
+        // 組成固定長度 T 的輸入（後面補零，用 lengths 遮掉）
+        var phone = [Float](repeating: 0, count: T * d)
+        for i in 0..<pLen {
+            let src = (i / 2) * d
+            phone.withUnsafeMutableBufferPointer { dst in
+                feats.withUnsafeBufferPointer { s in
+                    (dst.baseAddress! + i * d).update(from: s.baseAddress! + src, count: d)
                 }
             }
         }
-        feats = up
-        pLen = min(pLen, f * 2)
+        var f0T = [Double](repeating: 0, count: T)
+        for i in 0..<pLen { f0T[i] = f0[i] }
+        var pitch = [Int32](repeating: 1, count: T)
+        let c = Self.coarse(Array(f0[0..<pLen]))
+        for i in 0..<pLen { pitch[i] = c[i] }
+        var rng = SystemRandomNumberGenerator()
+        let har = Self.harmonic(f0T, config, &rng)
+        let noise = (0..<(config.inter * T)).map { _ in Float(Self.gauss(&rng)) }
 
-        let coarse = Self.coarse(Array(f0[0..<pLen]))
-        let inputs: [String: ORTValue] = [
-            "phone": try Self.tensor(Array(feats[0..<(pLen * d)]), [1, pLen, d]),
-            "phone_lengths": try Self.tensor([Int64(pLen)], [1]),
-            "sid": try Self.tensor([Int64(0)], [1]),
-            "rate": try Self.tensor([Float(1)], [1]),
-            "pitch": try Self.tensor(coarse, [1, pLen]),
-            "nsff0": try Self.tensor(Array(f0[0..<pLen]), [1, pLen]),
-        ]
-        let out = try generator.run(withInputs: inputs, outputNames: ["audio"], runOptions: nil)
-        guard let audio = out["audio"] else { throw VoiceError.badOutput("no audio") }
-        var wav = try Self.floats(audio)
+        let voice = try model(voiceURL, function: "s\(sec)")
+        let out = try voice.prediction(from: try Self.provider([
+            "phone": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: phone, shape: [1, T, d])),
+            "pitch": MLFeatureValue(shapedArray: MLShapedArray<Int32>(scalars: pitch, shape: [1, T])),
+            "lengths": MLFeatureValue(shapedArray: MLShapedArray<Int32>(scalars: [Int32(pLen)], shape: [1])),
+            "noise": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: noise, shape: [1, config.inter, T])),
+            "har": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: har, shape: [1, 1, T * config.upp])),
+        ]))
+        guard let av = out.featureValue(for: "audio")?.multiArrayValue else { throw VoiceError.badOutput("audio") }
+        var wav = Array(MLShapedArray<Float>(converting: av).scalars.prefix(pLen * config.upp))
         let cut = config.sr * pad / Self.sr16
         if wav.count > 2 * cut { wav = Array(wav[cut..<(wav.count - cut)]) }
         return wav
     }
 
-    // MARK: - 音高（SWIFT）
+    // MARK: - Core ML 模型
 
-    private func pitch(_ x: [Float], pLen: Int) throws -> [Float] {
-        var xs = x
-        let scale = Self.quantileAbs(x, 0.999)
-        if scale > 0 { var s = 1 / scale; vDSP_vsmul(x, 1, &s, &xs, 1, vDSP_Length(x.count)) }
-        let inputs: [String: ORTValue] = [
-            "audio": try Self.tensor(xs, [1, xs.count]),
-            "fmin": try Self.tensor([Self.f0Min], []),
-            "fmax": try Self.tensor([Self.f0Max], []),
-        ]
-        let out = try swiftF0.run(withInputs: inputs, outputNames: ["pitch", "confidence"], runOptions: nil)
-        guard let p = out["pitch"], let c = out["confidence"] else { throw VoiceError.badOutput("pitch") }
-        let pitch = try Self.floats(p)
-        var conf = try Self.floats(c)
-        let n = conf.count
-        // 太小聲的格子不算有音高
-        if xs.count >= n * Self.swiftHop {
-            for i in 0..<n {
-                var m: Float = 0
-                xs.withUnsafeBufferPointer { vDSP_maxmgv($0.baseAddress! + i * Self.swiftHop, 1, &m, vDSP_Length(Self.swiftHop)) }
-                if m < 1e-3 { conf[i] = 0 }
+    /// .mlpackage 第一次用時在手機上編譯，存起來下次直接用
+    private static func compiled(_ pkg: URL, name: String) throws -> URL {
+        let fm = FileManager.default
+        let dir = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("IslaModels", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dst = dir.appendingPathComponent("\(name).mlmodelc")
+        let marker = dir.appendingPathComponent("\(name).version")
+        let manifest = (try? Data(contentsOf: pkg.appendingPathComponent("Manifest.json"))) ?? Data()
+        let version = SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined()
+        if fm.fileExists(atPath: dst.path), (try? String(contentsOf: marker, encoding: .utf8)) == version {
+            return dst
+        }
+        let tmp = try MLModel.compileModel(at: pkg)
+        try? fm.removeItem(at: dst)
+        try fm.moveItem(at: tmp, to: dst)
+        try version.write(to: marker, atomically: true, encoding: .utf8)
+        return dst
+    }
+
+    private func model(_ url: URL, function: String) throws -> MLModel {
+        let key = url.lastPathComponent + "/" + function
+        if let m = loaded[key] { return m }
+        let cfg = MLModelConfiguration()
+        cfg.computeUnits = .all
+        cfg.functionName = function
+        let m = try MLModel(contentsOf: url, configuration: cfg)
+        loaded[key] = m
+        loadOrder.append(key)
+        // 最多同時留 4 個（兩種長度），省記憶體
+        while loadOrder.count > 4 { loaded.removeValue(forKey: loadOrder.removeFirst()) }
+        return m
+    }
+
+    private static func provider(_ d: [String: MLFeatureValue]) throws -> MLFeatureProvider {
+        try MLDictionaryFeatureProvider(dictionary: d)
+    }
+
+    // MARK: - 音高（YIN，每 10ms 一格）
+
+    static func yin(_ x: [Float], pLen: Int) -> [Double] {
+        let span = yinW + tauMax
+        let half = span / 2
+        let scale = Double(quantileAbs(x, 0.999))
+        let gate = Float((0.02 * scale) * (0.02 * scale))
+        var xp = [Float](repeating: 0, count: half)
+        xp += x
+        xp += [Float](repeating: 0, count: span)
+        var f0 = [Double](repeating: 0, count: pLen)
+        var d = [Double](repeating: 0, count: tauMax + 1)
+        var cm = [Double](repeating: 1, count: tauMax + 1)
+        xp.withUnsafeBufferPointer { buf in
+            for i in 0..<pLen {
+                let seg = buf.baseAddress! + i * hop
+                var energy: Float = 0
+                vDSP_measqv(seg, 1, &energy, vDSP_Length(yinW))
+                if energy < gate { continue }
+                for t in 0...tauMax {
+                    var s: Float = 0
+                    vDSP_distancesq(seg, 1, seg + t, 1, &s, vDSP_Length(yinW))
+                    d[t] = Double(s)
+                }
+                var run = 0.0
+                for t in 1...tauMax {
+                    run += d[t]
+                    cm[t] = d[t] * Double(t) / max(run, 1e-12)
+                }
+                var tau = -1
+                var t = tauMin
+                while t < tauMax {
+                    if cm[t] < yinTh {
+                        while t + 1 < tauMax && cm[t + 1] < cm[t] { t += 1 }
+                        tau = t
+                        break
+                    }
+                    t += 1
+                }
+                if tau < 0 { continue }
+                let a = cm[tau - 1], b = cm[tau], c = cm[tau + 1]
+                let den = a - 2 * b + c
+                let shift = abs(den) > 1e-12 ? (a - c) / (2 * den) : 0
+                let f = Double(sr16) / (Double(tau) + shift)
+                if f >= f0Min && f <= f0Max { f0[i] = f }
             }
         }
-        let ts = (0..<n).map { Double($0) * Double(Self.swiftHop) / Double(Self.sr16) }
-        let tt = (0..<pLen).map { Double($0) * Double(Self.hop) / Double(Self.sr16) }
-        var vt: [Double] = [], vl: [Double] = []
-        for i in 0..<n where conf[i] >= 0.5 && pitch[i].isFinite && pitch[i] > 0 {
-            vt.append(ts[i]); vl.append(log2(Double(pitch[i])))
+        // 中位數濾波（3 格）
+        var out = f0
+        if pLen >= 3 {
+            for i in 1..<(pLen - 1) {
+                let w = [f0[i - 1], f0[i], f0[i + 1]].sorted()
+                out[i] = w[1]
+            }
         }
-        guard !vt.isEmpty else { return [Float](repeating: 0, count: pLen) }
-        let confD = conf.map(Double.init)
-        return tt.map { t in
-            if Self.interp(t, ts, confD, left: 0, right: 0) < 0.5 { return 0 }
-            return Float(exp2(Self.interp(t, vt, vl, left: vl.first!, right: vl.last!)))
+        return out
+    }
+
+    // MARK: - NSF 正弦波音源（原本在模型裡）
+
+    static func harmonic(_ f0: [Double], _ cfg: VoiceConfig, _ rng: inout SystemRandomNumberGenerator) -> [Float] {
+        let sr = Double(cfg.sr), upp = cfg.upp
+        var out = [Float](repeating: 0, count: f0.count * upp)
+        var cum = 0.0
+        for t in 0..<f0.count {
+            let inc = f0[t] / sr
+            if t > 0 {
+                let prev = f0[t - 1] / sr
+                let rem = fmod(prev * Double(upp) + 0.5, 1.0) - 0.5
+                cum = fmod(cum + rem, 1.0)
+            }
+            let voiced = f0[t] > 0
+            let amp = voiced ? cfg.noise_std : cfg.sine_amp / 3
+            for k in 0..<upp {
+                let phase = inc * Double(k + 1) + cum
+                let sine = voiced ? sin(2 * Double.pi * phase) * cfg.sine_amp : 0
+                let wave = sine + amp * gauss(&rng)
+                out[t * upp + k] = Float(tanh(cfg.har_w * wave + cfg.har_b))
+            }
         }
+        return out
+    }
+
+    static func gauss(_ rng: inout SystemRandomNumberGenerator) -> Double {
+        let u1 = Double.random(in: Double.ulpOfOne..<1, using: &rng)
+        let u2 = Double.random(in: 0..<1, using: &rng)
+        return sqrt(-2 * log(u1)) * cos(2 * Double.pi * u2)
     }
 
     // MARK: - index（加強像她的程度）
 
     private func blendIndex(_ feats: [Float], frames f: Int, dim d: Int, rate: Float) -> [Float] {
-        guard indexN > 0, rate > 0, d == dim else { return feats }
+        guard indexN > 0, rate > 0, d == dim, f > 0 else { return feats }
         // 距離² = |a|² - 2 a·b + |b|²
         var dots = [Float](repeating: 0, count: f * indexN)
         feats.withUnsafeBufferPointer { a in
@@ -174,7 +306,6 @@ final class VoiceEngine {
         for i in 0..<f {
             var an: Float = 0
             feats.withUnsafeBufferPointer { vDSP_svesq($0.baseAddress! + i * d, 1, &an, vDSP_Length(d)) }
-            // 找最近的 8 個
             var best: [(Float, Int)] = []
             best.reserveCapacity(k + 1)
             for j in 0..<indexN {
@@ -199,28 +330,6 @@ final class VoiceEngine {
 
     // MARK: - 小工具
 
-    private func runFloat(_ s: ORTSession, input: String, data: [Float], shape: [Int], output: String) throws -> ([Float], [Int]) {
-        let out = try s.run(withInputs: [input: try Self.tensor(data, shape)], outputNames: [output], runOptions: nil)
-        guard let v = out[output] else { throw VoiceError.badOutput(output) }
-        let shp = try v.tensorTypeAndShapeInfo().shape.map { $0.intValue }
-        return (try Self.floats(v), shp)
-    }
-
-    static func tensor(_ a: [Float], _ shape: [Int]) throws -> ORTValue {
-        let data = a.withUnsafeBufferPointer { NSMutableData(bytes: $0.baseAddress, length: max(1, $0.count) * 4) }
-        return try ORTValue(tensorData: data, elementType: .float, shape: shape.map { NSNumber(value: $0) })
-    }
-
-    static func tensor(_ a: [Int64], _ shape: [Int]) throws -> ORTValue {
-        let data = a.withUnsafeBufferPointer { NSMutableData(bytes: $0.baseAddress, length: max(1, $0.count) * 8) }
-        return try ORTValue(tensorData: data, elementType: .int64, shape: shape.map { NSNumber(value: $0) })
-    }
-
-    static func floats(_ v: ORTValue) throws -> [Float] {
-        let data = try v.tensorData() as Data
-        return data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-    }
-
     static func reflectPad(_ x: [Float], _ n0: Int) -> [Float] {
         let n = min(n0, x.count - 1)
         guard n > 0 else { return x }
@@ -238,29 +347,14 @@ final class VoiceEngine {
         return s[lo] * (1 - fr) + s[hi] * fr
     }
 
-    static func coarse(_ f0: [Float]) -> [Int64] {
-        let melMin = 1127 * log(1 + Double(f0Min) / 700)
-        let melMax = 1127 * log(1 + Double(f0Max) / 700)
+    static func coarse(_ f0: [Double]) -> [Int32] {
+        let melMin = 1127 * log(1 + f0Min / 700)
+        let melMax = 1127 * log(1 + f0Max / 700)
         return f0.map { f in
-            var mel = 1127 * log(1 + Double(f) / 700)
+            var mel = 1127 * log(1 + f / 700)
             if mel > 0 { mel = (mel - melMin) * 254 / (melMax - melMin) + 1 }
             mel = min(max(mel, 1), 255)
-            return Int64(mel.rounded(.toNearestOrEven))
+            return Int32(mel.rounded(.toNearestOrEven))
         }
-    }
-
-    /// 跟 numpy.interp 一樣的線性內插（xs 要遞增）
-    static func interp(_ t: Double, _ xs: [Double], _ ys: [Double], left: Double, right: Double) -> Double {
-        guard let first = xs.first, let last = xs.last else { return left }
-        if t < first { return left }
-        if t > last { return right }
-        var lo = 0, hi = xs.count - 1
-        while hi - lo > 1 {
-            let mid = (lo + hi) / 2
-            if xs[mid] <= t { lo = mid } else { hi = mid }
-        }
-        if xs[hi] == xs[lo] { return ys[lo] }
-        let r = (t - xs[lo]) / (xs[hi] - xs[lo])
-        return ys[lo] + r * (ys[hi] - ys[lo])
     }
 }
