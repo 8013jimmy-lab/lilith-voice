@@ -102,7 +102,7 @@ A.append(act("is.workflow.actions.speaktext", WFText=tok(out(txt, "Dictionary Va
 
 wf = {
     "WFWorkflowActions": A,
-    "WFWorkflowClientVersion": "2700.0.4",
+    "WFWorkflowClientVersion": "1146.14",
     "WFWorkflowMinimumClientVersion": 900,
     "WFWorkflowMinimumClientVersionString": "900",
     "WFWorkflowIcon": {"WFWorkflowIconStartColor": 2071128575, "WFWorkflowIconGlyphNumber": 59511},
