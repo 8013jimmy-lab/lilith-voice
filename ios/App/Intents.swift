@@ -165,7 +165,7 @@ enum NotifySound {
         events.sort { $0.t < $1.t }
 
         for (n, ev) in events.enumerated() {
-            let idx = times.lastIndex(where: { $0 <= ev.t + 0.6 }) ?? 0
+            let idx = times.lastIndex(where: { $0 <= ev.t + 0.05 }) ?? 0
             let content = UNMutableNotificationContent()
             content.title = "艾拉"
             content.body = lines[idx]
@@ -177,79 +177,64 @@ enum NotifySound {
         print("[Isla] 字幕 \(lines.count) 句、聲音 \(parts.count) 段，共 \(String(format: "%.1f", total)) 秒；時間 \(times.map { String(format: "%.1f", $0) })")
     }
 
-    /// 把回覆切成句子；太短的句子併到下一句，免得字幕閃太快
+    /// 字幕一條固定幾個詞（英文 5 個詞；中文 8 個字），最後太短的併回前一條
+    static let wordsPerLine = 5
+    static let charsPerLineCJK = 8
+
     static func sentences(_ text: String) -> [String] {
-        var raw: [String] = []
-        var cur = ""
-        let ends: Set<Character> = [".", "!", "?", "。", "！", "？", "…", "\n"]
-        for ch in text {
-            cur.append(ch)
-            if ends.contains(ch) {
-                let t = cur.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !t.isEmpty { raw.append(t) }
-                cur = ""
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        var out: [String] = []
+        if BaseVoice.isChinese(t) {
+            let chars = Array(t.filter { !$0.isWhitespace })
+            var i = 0
+            while i < chars.count {
+                out.append(String(chars[i..<min(i + charsPerLineCJK, chars.count)]))
+                i += charsPerLineCJK
+            }
+            if out.count > 1, let last = out.last, last.count < 3 { out.removeLast(); out[out.count - 1] += last }
+        } else {
+            var i = 0
+            while i < words.count {
+                out.append(words[i..<min(i + wordsPerLine, words.count)].joined(separator: " "))
+                i += wordsPerLine
+            }
+            if out.count > 1, let last = out.last, last.split(separator: " ").count < 2 {
+                out.removeLast(); out[out.count - 1] += " " + last
             }
         }
-        let tail = cur.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !tail.isEmpty { raw.append(tail) }
-        var out: [String] = []
-        var pending = ""
-        for r in raw {
-            pending = pending.isEmpty ? r : pending + " " + r
-            if pending.count >= 8 { out.append(pending); pending = "" }
-        }
-        if !pending.isEmpty {
-            if let last = out.popLast() { out.append(last + " " + pending) } else { out.append(pending) }
-        }
-        return out.isEmpty ? [text] : out
+        return out.isEmpty ? [t] : out
     }
 
-    /// 估每句開始的秒數：先找出所有「停頓」，每個句子交界照字數比例猜位置，
-    /// 再挑離猜測最近的那個停頓（不是最安靜的，免得被句子中間的逗號騙走）
     /// 通知從排程到真的跳出來會慢一點，所以字幕提早排（App 裡可以調）
     static var lead: Double { Settings.shared.subLead }
 
+    /// 每條字幕開始的秒數：找出她真正開口到講完的範圍，照字數平均分配（不看停頓，節奏穩定）
     static func lineTimes(_ a: [Float], sr: Int, lines: [String]) -> [Double] {
         guard lines.count > 1 else { return [0] }
-        let win = sr / 50   // 20ms 一格
+        let win = sr / 50   // 20ms
         let nWin = a.count / win
-        guard nWin > 10 else { return [0] + Array(repeating: 0, count: lines.count - 1) }
-        var rms = [Float](repeating: 0, count: nWin)
+        let secPerWin = Double(win) / Double(sr)
+        var rms = [Float](repeating: 0, count: max(nWin, 1))
         for w in 0..<nWin {
             var e: Float = 0
             for j in (w * win)..<((w + 1) * win) { e += a[j] * a[j] }
             rms[w] = (e / Float(win)).squareRoot()
         }
-        let sorted = rms.sorted()
-        let loud = sorted[Int(Double(nWin) * 0.8)]
+        let loud = rms.sorted()[Int(Double(rms.count - 1) * 0.8)]
         let thr = loud * 0.12
-        let secPerWin = Double(win) / Double(sr)
-
-        // 停頓：連續 ≥120ms 都很小聲；記下它結束的時間（下一句開口的地方）
-        var pauses: [Double] = []
-        var run = 0
-        for w in 0..<nWin {
-            if rms[w] < thr { run += 1 } else {
-                if run >= 6 && w - run > 0 { pauses.append(Double(w) * secPerWin - 0.05) }
-                run = 0
-            }
-        }
-
-        let total = Double(nWin) * secPerWin
-        let totalChars = Double(lines.reduce(0) { $0 + $1.count })
+        let first = rms.firstIndex(where: { $0 > thr }) ?? 0
+        let last = rms.lastIndex(where: { $0 > thr }) ?? (nWin - 1)
+        let start = Double(first) * secPerWin
+        let span = max(0.5, Double(last - first) * secPerWin)
+        let weights = lines.map { Double($0.count) }
+        let totalW = weights.reduce(0, +)
         var times: [Double] = [0]
-        var chars = 0.0
-        var prev = 0.0
+        var acc = 0.0
         for k in 0..<(lines.count - 1) {
-            chars += Double(lines[k].count)
-            let guess = chars / totalChars * total
-            let cands = pauses.filter { $0 > prev + 0.6 }
-            var t = max(guess, prev + 0.6)
-            if let best = cands.min(by: { abs($0 - guess) < abs($1 - guess) }), abs(best - guess) < 2.5 { t = best }
-            prev = t
-            times.append(max(0.1, t - lead))
+            acc += weights[k]
+            times.append(max(0.1, start + acc / totalW * span - lead))
         }
-        print("[Isla] 停頓 \(pauses.map { String(format: "%.1f", $0) })")
         return times
     }
 
