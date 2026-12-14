@@ -28,9 +28,15 @@ enum BaseVoice {
     @MainActor
     static func system(_ text: String) async throws -> [Float] {
         let utt = AVSpeechUtterance(string: text)
-        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-US" }
-        utt.voice = voices.first { $0.quality == .premium } ?? voices.first { $0.quality == .enhanced }
-            ?? AVSpeechSynthesisVoice(language: "en-US")
+        // 優先用下載過的高品質女聲（Ava／Zoe 等 Premium），比較接近 Aria
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
+        func pick(_ q: AVSpeechSynthesisVoiceQuality) -> AVSpeechSynthesisVoice? {
+            let f = voices.filter { $0.quality == q && $0.gender == .female }
+            return f.first { $0.name.hasPrefix("Ava") } ?? f.first { $0.name.hasPrefix("Zoe") }
+                ?? f.first { $0.language == "en-US" } ?? f.first
+        }
+        utt.voice = pick(.premium) ?? pick(.enhanced) ?? AVSpeechSynthesisVoice(language: "en-US")
+        print("[Isla] 底聲：\(utt.voice?.name ?? "?")（\(utt.voice?.quality == .premium ? "Premium" : utt.voice?.quality == .enhanced ? "Enhanced" : "預設")）")
         utt.rate = AVSpeechUtteranceDefaultSpeechRate * 0.95
         let job = SystemSpeech()
         return await withCheckedContinuation { cont in
