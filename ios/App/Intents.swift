@@ -6,15 +6,15 @@ import UserNotifications
 import UniformTypeIdentifiers
 
 struct SpeakIntent: AppIntent {
-    static let title: LocalizedStringResource = "Isla 說話"
-    static let description = IntentDescription("在手機上用 Isla 的聲音念出文字，回傳聲音檔。")
+    static let title: LocalizedStringResource = "Vesper 說話"
+    static let description = IntentDescription("在手機上用 Vesper 的聲音念出文字，回傳聲音檔。")
     static let openAppWhenRun: Bool = false
 
     @Parameter(title: "文字")
     var text: String
 
     static var parameterSummary: some ParameterSummary {
-        Summary("用 Isla 的聲音念 \(\.$text)")
+        Summary("用 Vesper 的聲音念 \(\.$text)")
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
@@ -30,15 +30,15 @@ struct SpeakIntent: AppIntent {
 /// 念出來就馬上往下走：聲音在背景繼續播，捷徑可以同時「顯示結果」當字幕。
 /// 需要在 Xcode 開 Background Modes → Audio；AudioPlaybackIntent 讓系統准許它在背景開始播放。
 struct SpeakAndPlayIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "Isla 念出來"
-    static let description = IntentDescription("用 Isla 的聲音念出文字並直接播放，不等播完就繼續下一個動作（可以同時顯示字幕）。")
+    static let title: LocalizedStringResource = "Vesper 念出來"
+    static let description = IntentDescription("用 Vesper 的聲音念出文字並直接播放，不等播完就繼續下一個動作（可以同時顯示字幕）。")
     static let openAppWhenRun: Bool = false
 
     @Parameter(title: "文字")
     var text: String
 
     static var parameterSummary: some ParameterSummary {
-        Summary("用 Isla 的聲音念出來 \(\.$text)")
+        Summary("用 Vesper 的聲音念出來 \(\.$text)")
     }
 
     func perform() async throws -> some IntentResult {
@@ -90,8 +90,8 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
 /// 發完通知馬上往下走，捷徑接著「顯示結果」，字幕跟聲音就會同時出現。
 /// 限制：靜音模式時沒聲音、音量跟著鈴聲音量、每個通知最多 30 秒（超過會自動切成好幾段接著播）。
 struct NotifySpeakIntent: AppIntent {
-    static let title: LocalizedStringResource = "Isla 通知念"
-    static let description = IntentDescription("用 Isla 的聲音念出文字（透過通知音效播放），不等播完就繼續下一個動作。")
+    static let title: LocalizedStringResource = "Vesper 通知念"
+    static let description = IntentDescription("用 Vesper 的聲音念出文字（透過通知音效播放），不等播完就繼續下一個動作。")
     static let openAppWhenRun: Bool = false
 
     @Parameter(title: "文字")
@@ -101,7 +101,7 @@ struct NotifySpeakIntent: AppIntent {
     var waitUntilDone: Bool
 
     static var parameterSummary: some ParameterSummary {
-        Summary("用通知音效讓 Isla 念 \(\.$text)") {
+        Summary("用通知音效讓 Vesper 念 \(\.$text)") {
             \.$waitUntilDone
         }
     }
@@ -180,7 +180,7 @@ enum NotifySound {
         for (n, ev) in events.enumerated() {
             let idx = times.lastIndex(where: { $0 <= ev.t + 0.05 }) ?? 0
             let content = UNMutableNotificationContent()
-            content.title = "艾拉"
+            content.title = "Vesper"
             content.body = lines[idx]
             if let s = ev.sound { content.sound = UNNotificationSound(named: UNNotificationSoundName(s)) }
             content.threadIdentifier = "isla-voice"
@@ -273,10 +273,10 @@ enum NotifySound {
 struct IslaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: SpeakIntent(), phrases: ["用 \(.applicationName) 說話"],
-                    shortTitle: "Isla 說話", systemImageName: "waveform")
+                    shortTitle: "Vesper 說話", systemImageName: "waveform")
         AppShortcut(intent: NotifySpeakIntent(), phrases: ["用 \(.applicationName) 通知念"],
-                    shortTitle: "Isla 通知念", systemImageName: "bell.badge")
+                    shortTitle: "Vesper 通知念", systemImageName: "bell.badge")
         AppShortcut(intent: SpeakAndPlayIntent(), phrases: ["用 \(.applicationName) 念出來"],
-                    shortTitle: "Isla 念出來", systemImageName: "speaker.wave.2")
+                    shortTitle: "Vesper 念出來", systemImageName: "speaker.wave.2")
     }
 }

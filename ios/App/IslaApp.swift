@@ -36,7 +36,7 @@ struct ContentView: View {
             Form {
                 Section("試聽") {
                     TextField("要她說的話", text: $text, axis: .vertical)
-                    Button(busy ? "處理中…" : "▶︎ 用 Isla 的聲音念") { Task { await speak() } }
+                    Button(busy ? "處理中…" : "▶︎ 用 Vesper 的聲音念") { Task { await speak() } }
                         .disabled(busy || text.isEmpty)
                     Text(status).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -76,7 +76,7 @@ struct ContentView: View {
                     Text("沒填或網站連不上時，會改用 iPhone 內建的英文語音當底聲。")
                 }
             }
-            .navigationTitle("Isla")
+            .navigationTitle("Vesper")
             .task {
                 status = "載入模型中…"
                 do { try await Isla.shared.warmUp(); status = "模型已載入，可以試聽" }
