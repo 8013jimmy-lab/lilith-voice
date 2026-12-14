@@ -31,6 +31,25 @@ def strip_parametrizations(module):
                 torch.nn.utils.parametrize.remove_parametrizations(sub, pname, leave_parametrized=True)
 
 
+def wavenet_forward(self, x, x_mask, g=None):
+    """跟 Applio 的 WaveNet.forward 一樣，但不用 Core ML 不支援的 zero_() 和張量切片。"""
+    h = int(self.hidden_channels)
+    output = torch.zeros_like(x)
+    g = self.cond_layer(g) if g is not None else None
+    for i in range(self.n_layers):
+        x_in = self.in_layers[i](x)
+        if g is not None:
+            x_in = x_in + g[:, i * 2 * h:(i + 1) * 2 * h, :]
+        acts = torch.tanh(x_in[:, :h, :]) * torch.sigmoid(x_in[:, h:, :])
+        res_skip = self.res_skip_layers[i](acts)
+        if i < self.n_layers - 1:
+            x = (x + res_skip[:, :h, :]) * x_mask
+            output = output + res_skip[:, h:, :]
+        else:
+            output = output + res_skip
+    return output * x_mask
+
+
 # ---------- 音色模型 ----------
 
 class SynthCore(torch.nn.Module):
@@ -66,6 +85,9 @@ def load_synth(pth):
     import types
     from rvc.lib.algorithm.onnx import Encoder
     from rvc.lib.algorithm.synthesizers import Synthesizer
+    from rvc.lib.algorithm import modules
+
+    modules.WaveNet.forward = wavenet_forward
 
     cpt = torch.load(pth, map_location="cpu", weights_only=True)
     cpt["config"][-3] = cpt["weight"]["emb_g.weight"].shape[0]
