@@ -329,17 +329,21 @@ function shorten(t, factor = 1) {
 }
 
 // 起床時間跟平常比、昨晚幾點接上充電（大概是睡覺時間），給早安簡報用
+const ymd = (d) => d.toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" });
 const hm = (d) => new Date(d).toLocaleTimeString("en-GB", { timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit" });
 const mins = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
 async function sleepInfo(wakeParam) {
   const now = new Date();
-  const wake = /^\d{1,2}:\d{2}$/.test(String(wakeParam || "")) ? String(wakeParam).padStart(5, "0") : hm(now);
   const arr = (await store().get("sleep", { type: "json" })) || [];
+  const recent = arr.filter((x) => x.ev === "wake" && now - new Date(x.at) < 3 * 3600e3).pop();
+  const wake = /^\d{1,2}:\d{2}$/.test(String(wakeParam || "")) ? String(wakeParam).padStart(5, "0") : recent ? hm(recent.at) : hm(now);
   const past = arr.filter((x) => x.ev === "wake" && now - new Date(x.at) > 12 * 3600e3 && now - new Date(x.at) < 21 * 86400e3);
   const usual = past.length >= 3 ? Math.round(past.map((x) => mins(hm(x.at))).sort((a, b) => a - b)[past.length >> 1]) : null;
   const bed = arr.filter((x) => x.ev === "bed" && now - new Date(x.at) < 16 * 3600e3).pop();
-  arr.push({ ev: "wake", at: now.toISOString() });
-  await store().setJSON("sleep", arr.slice(-120));
+  if (!recent) {
+    arr.push({ ev: "wake", at: now.toISOString() });
+    await store().setJSON("sleep", arr.slice(-120));
+  }
   const fmt = (m) => `${String((m / 60) | 0).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
   const diff = usual == null ? null : mins(wake) - usual;
   if (EN) {
@@ -356,7 +360,18 @@ async function sleepInfo(wakeParam) {
 
 async function chat(text, opts = {}) {
   const brief = !!opts.brief;
-  const ctx = String(opts.ctx || "").trim().slice(0, 2500);
+  let ctx = String(opts.ctx || "").trim().slice(0, 4000);
+  if (ctx) {
+    // 行程一行一個：「yyyy-MM-dd HH:mm 標題」；只留今天和之後最近的幾個
+    const today = ymd(new Date());
+    const lines = ctx.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    const dated = lines.filter((l) => /^\d{4}-\d{2}-\d{2}/.test(l));
+    if (dated.length) {
+      const todays = dated.filter((l) => l.startsWith(today)).map((l) => "今天 " + l.slice(11));
+      const later = dated.filter((l) => l.slice(0, 10) > today).slice(0, 4);
+      ctx = [`（今天是 ${today}）`, ...(todays.length ? todays : ["今天沒有行程"]), ...(later.length ? ["之後：", ...later] : [])].join("\n");
+    }
+  }
   text = String(text || "").trim().slice(0, 2000);
   if (brief && !text) text = EN ? "(Good morning. I just woke up.)" : "（早安，我剛起床。）";
   if (!text) throw new Error("沒有文字");
@@ -629,6 +644,23 @@ export default async (req) => {
         await store().setJSON("chat", []);
         return json({ ok: true });
       }
+    }
+
+    // 早安流程第一步（拔充電線時）：伺服器判斷要不要跑，並記下起床時間
+    // 回傳 go=yes/no、url=起床歌單
+    if (route === "morning") {
+      const hour = Number(new Date().toLocaleString("en-GB", { timeZone: "Asia/Taipei", hour: "2-digit", hour12: false }));
+      const from = Number(process.env.MORNING_FROM || 4), to = Number(process.env.MORNING_TO || 16);
+      const today = ymd(new Date());
+      const arr = (await store().get("sleep", { type: "json" })) || [];
+      const done = arr.some((x) => x.morning && ymd(new Date(x.at)) === today);
+      const force = url.searchParams.get("force") === "1";
+      if (!force && (hour < from || hour >= to || done)) return json({ go: "no", why: done ? "今天已經說過了" : `現在 ${hour} 點，不在 ${from}-${to} 點之間` });
+      arr.push({ ev: "wake", at: new Date().toISOString(), morning: true });
+      await store().setJSON("sleep", arr.slice(-120));
+      const lists = (await store().get("playlists", { type: "json" })) || [];
+      const pl = process.env.MORNING_PLAYLIST || (lists.length ? `https://music.youtube.com/watch?list=${lists[lists.length - 1].list}` : "");
+      return json({ go: "yes", url: pl || "https://music.youtube.com/" });
     }
 
     // 睡覺／起床紀錄：晚上接上充電 = bed，早上拔掉 = wake（捷徑自動化送來）
