@@ -1,4 +1,4 @@
-# 產生「Vesper 日落」「Vesper 隨機」兩個捷徑（未簽名）。
+# 產生「Vesper 日落」「Vesper 隨機」「Vesper 晚安」捷徑（未簽名）。
 # 用法：python3 make_greet.py 輸出資料夾
 # 在 Mac 上用 `shortcuts sign --mode anyone --input X --output Y` 簽名後才能匯入 iPhone。
 # 網站密碼不寫在檔案裡：匯入時捷徑會問一次。
@@ -11,6 +11,7 @@ SITE = "https://lilith-assistant.netlify.app"
 OBJ = "￼"
 
 PROMPT_SUNSET = "（天快黑了。你主動傳一則短短的訊息給他，像剛好想到他，一兩句就好。不要推薦功能，也不要問他要做什麼。）"
+PROMPT_NIGHT = "（他的睡眠模式剛打開，到了平常該睡的時間，但他不一定已經要睡。用一句輕輕的、提醒的語氣問他要睡了嗎，像「要睡了嗎？」那樣，可以再補半句溫柔的話。不要說教，不要催，不要說晚安說得像他已經在睡。）"
 PROMPT_RANDOM = "（你突然想到他，主動傳一則短短的訊息給他，一兩句就好。不要推薦功能，也不要問他要做什麼。）"
 
 
@@ -51,7 +52,7 @@ def as_text(o):
                                       "CoercionItemClass": "WFStringContentItem"}])
 
 
-def build(prompt, chance):
+def build(prompt, chance, bed=False):
     A = []
     # 1. 密碼（匯入時會問）
     t_pw = U()
@@ -72,6 +73,11 @@ def build(prompt, chance):
                                    "WFSerializationType": "WFContentPredicateTableTemplate"}))
         A.append(act("is.workflow.actions.exit"))
         A.append(act("is.workflow.actions.conditional", GroupingIdentifier=g, WFControlFlowMode=2, UUID=U()))
+
+    # 晚安版：記下睡覺時間（早安時她會知道你睡多久）
+    if bed:
+        A.append(act("is.workflow.actions.downloadurl", UUID=U(), WFHTTPMethod="GET",
+                     WFURL=tok(f"{SITE}/api/sleep?pw=", var("密碼"), "&event=bed")))
 
     # 3. 請她說一句
     t = U()
@@ -110,7 +116,8 @@ def build(prompt, chance):
 if __name__ == "__main__":
     d = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(d, exist_ok=True)
-    for name, wf in [("Vesper 日落", build(PROMPT_SUNSET, 0)), ("Vesper 隨機", build(PROMPT_RANDOM, 3))]:
+    for name, wf in [("Vesper 日落", build(PROMPT_SUNSET, 0)), ("Vesper 隨機", build(PROMPT_RANDOM, 3)),
+                     ("Vesper 晚安", build(PROMPT_NIGHT, 0, bed=True))]:
         with open(os.path.join(d, f"{name}-unsigned.shortcut"), "wb") as f:
             plistlib.dump(wf, f, fmt=plistlib.FMT_BINARY)
         print("ok", name, len(wf["WFWorkflowActions"]), "actions")
