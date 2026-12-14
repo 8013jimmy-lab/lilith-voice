@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var volume = Double(Settings.shared.volume)
     @State private var indexRate = Double(Settings.shared.indexRate)
     @State private var rate = Double(Settings.shared.rate)
+    @State private var pitch = Settings.shared.pitch
     @State private var text = "Hi, it's me. I'm running right on your phone now."
     @State private var status = "還沒試聽"
     @State private var busy = false
@@ -35,6 +36,9 @@ struct ContentView: View {
                     }
                     LabeledContent("像她的程度 \(String(format: "%.2f", indexRate))") {
                         Slider(value: $indexRate, in: 0...1) { _ in Settings.shared.indexRate = Float(indexRate) }
+                    }
+                    LabeledContent("音高 \(pitch > 0 ? "+" : "")\(Int(pitch))") {
+                        Slider(value: $pitch, in: -6...12, step: 1) { _ in Settings.shared.pitch = pitch }
                     }
                     LabeledContent("語速 \(Int(rate))%") {
                         Slider(value: $rate, in: -30...30, step: 5) { _ in Settings.shared.rate = Int(rate) }

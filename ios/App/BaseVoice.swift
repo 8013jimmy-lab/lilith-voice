@@ -84,6 +84,11 @@ final class Settings: @unchecked Sendable {
         get { d.object(forKey: "indexRate") as? Float ?? 0.75 }
         set { d.set(newValue, forKey: "indexRate") }
     }
+    /// 音高（半音），正的比較尖
+    var pitch: Double {
+        get { d.object(forKey: "pitch") as? Double ?? 0 }
+        set { d.set(newValue, forKey: "pitch") }
+    }
     var rate: Int {
         get { d.object(forKey: "rate") as? Int ?? -5 }
         set { d.set(newValue, forKey: "rate") }

@@ -32,7 +32,7 @@ actor Isla {
         let base = try await BaseVoice.speak(text)
         let t2 = Date()
         let s = Settings.shared
-        let wav = try e.convert(base, indexRate: s.indexRate)
+        let wav = try e.convert(base, indexRate: s.indexRate, pitchShift: s.pitch)
         let t3 = Date()
         let out = AudioIO.tidy(wav, sr: e.config.sr, volume: s.volume)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("lilith-\(Int(t0.timeIntervalSince1970)).wav")
