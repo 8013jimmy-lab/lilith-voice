@@ -148,7 +148,9 @@ enum NotifySound {
             if Date().timeIntervalSince(d) > 600 { try? FileManager.default.removeItem(at: f) }
         }
         let center = UNUserNotificationCenter.current()
-        center.removeAllDeliveredNotifications()   // 上一輪的字幕收掉
+        // 上一輪的字幕收掉（只收字幕，她傳的訊息留著）
+        let oldSubs = await center.deliveredNotifications().filter { $0.request.content.threadIdentifier == "isla-voice" }
+        center.removeDeliveredNotifications(withIdentifiers: oldSubs.map { $0.request.identifier })
 
         let total = Double(samples.count) / Double(sr)
         let (start, span) = speechSpan(samples, sr: sr)
