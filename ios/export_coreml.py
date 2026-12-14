@@ -142,9 +142,26 @@ def convert_buckets(model, make_inputs, ct_inputs, out_name, out_path, tmp):
     ct.utils.save_multifunction(desc, out_path)
 
 
+def patch_coremltools():
+    """coremltools 9.0 + numpy 2：把長度 1 的陣列轉成 int 會出錯（only 0-dimensional arrays…），修一下。"""
+    from coremltools.converters.mil.frontend.torch import ops
+
+    orig = ops._cast
+
+    def _cast(context, node, dtype, dtype_name):
+        x = ops._get_inputs(context, node, expected=1)[0]
+        if x.can_be_folded_to_const() and isinstance(x.val, np.ndarray) and x.val.size == 1:
+            context.add(ops.mb.const(val=dtype(x.val.reshape(-1)[0]), name=node.name), node.name)
+            return
+        return orig(context, node, dtype, dtype_name)
+
+    ops._cast = _cast
+
+
 def main():
     import coremltools as ct
 
+    patch_coremltools()
     out, pth = sys.argv[1], sys.argv[2]
     index = sys.argv[3] if len(sys.argv) > 3 else ""
     os.makedirs(out, exist_ok=True)

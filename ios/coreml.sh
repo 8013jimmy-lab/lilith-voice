@@ -28,7 +28,7 @@ $PY -c "import coremltools, torch; print('=== coremltools', coremltools.__versio
 
 echo "=== 1/4 轉換模型（約 10-20 分鐘）==="
 rm -rf $OUT && mkdir -p $OUT
-cd $A && $PY /content/lilith-voice/ios/export_coreml.py $OUT "$PTH" "$INDEX" || { echo "=== 轉換失敗，把上面的錯誤截圖給 Claude ==="; exit 1; }
+cd $A && $PY /content/lilith-voice/ios/export_coreml.py $OUT "$PTH" "$INDEX" || { echo "=== 轉換失敗，錯誤如下（截圖給 Claude）==="; grep -v "^===" /content/coreml.log | grep -E "Error|error|File \"/content/lilith|line [0-9]+, in (forward|_cast|convert)" | tail -8 | sed "s/^/=== /"; exit 1; }
 
 echo "=== 2/4 存到雲端硬碟 ==="
 rm -rf $DRIVE/lilith_coreml && cp -r $OUT $DRIVE/lilith_coreml
