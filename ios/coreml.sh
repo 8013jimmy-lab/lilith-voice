@@ -49,7 +49,7 @@ NAME=test_$(TZ=Asia/Taipei date +%H%M%S).wav
 cd $A
 if $PY /content/lilith-voice/ios/ref_coreml.py "$PTH" $OUT /content/coreml_src.mp3 $DRIVE/lilith_coreml/$NAME 0.75 0 > /content/coreml_ref.log 2>&1; then
   grep "===" /content/coreml_ref.log
-  echo "=== 完成！到 雲端硬碟/lilith_coreml/$NAME 聽聽看 ==="
+  echo "=== 完成！到 雲端硬碟/lilith_coreml/ 聽 ${NAME%.wav}_yin.wav（手機版）和 _swift.wav（比較用）==="
 else
   echo "=== 試聽失敗（模型已經轉好），錯誤如下 ==="; tail -12 /content/coreml_ref.log | sed 's/^/=== /'; exit 1
 fi

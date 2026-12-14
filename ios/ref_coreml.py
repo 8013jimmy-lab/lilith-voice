@@ -71,6 +71,31 @@ def yin(x, p_len):
     return out
 
 
+def swift_f0(x, p_len):
+    """比較用：Applio 的 SWIFT 音高（手機上沒有，只拿來找問題）。"""
+    import onnxruntime as ort
+    from rvc.lib.predictors.Swift import SwiftPredictor
+
+    hop_s = 256
+    sess = ort.InferenceSession(SwiftPredictor().model_path)
+    scale = np.quantile(np.abs(x), 0.999)
+    xs = (x / scale if scale > 0 else x).astype(np.float32)
+    pitch, conf = sess.run(["pitch", "confidence"], {
+        "audio": xs[None, :], "fmin": np.asarray(F0_MIN, dtype=np.float32), "fmax": np.asarray(F0_MAX, dtype=np.float32)})
+    pitch, conf = pitch[0].astype(np.float64), conf[0].astype(np.float64)
+    n = len(conf)
+    if len(xs) >= n * hop_s:
+        conf[np.abs(xs[: n * hop_s].reshape(n, hop_s)).max(axis=1) < 1e-3] = 0.0
+    ts = np.arange(n) * (hop_s / SR)
+    tt = np.arange(p_len) * (HOP / SR)
+    voiced = (conf >= 0.5) & np.isfinite(pitch) & (pitch > 0)
+    if not voiced.any():
+        return np.zeros(p_len)
+    f0 = np.exp2(np.interp(tt, ts[voiced], np.log2(pitch[voiced])))
+    f0[np.interp(tt, ts, conf, left=0, right=0) < 0.5] = 0.0
+    return f0
+
+
 def coarse(f0):
     mel = 1127 * np.log(1 + f0 / 700)
     pos = mel > 0
@@ -106,7 +131,7 @@ def blend_index(feats, index, rate):
     return rate * (index[ix] * w[:, :, None]).sum(1) + (1 - rate) * feats
 
 
-def convert(synth, cv, cfg, index, audio16, index_rate=0.75, pitch_shift=0, seed=0):
+def convert(synth, cv, cfg, index, audio16, index_rate=0.75, pitch_shift=0, seed=0, f0_fn=None):
     rng = np.random.default_rng(seed)
     x = reflect_pad(audio16.astype(np.float32), PAD)
     sec = next(s for s in cfg["buckets"] if s * SR >= len(x))
@@ -114,7 +139,9 @@ def convert(synth, cv, cfg, index, audio16, index_rate=0.75, pitch_shift=0, seed
     xin = np.zeros(sec * SR, dtype=np.float32)
     xin[:len(x)] = x
     p_len = len(x) // HOP
-    f0 = yin(x, p_len) * 2 ** (pitch_shift / 12)
+    f0 = (f0_fn or yin)(x, p_len) * 2 ** (pitch_shift / 12)
+    v = f0[f0 > 0]
+    print(f"=== 　音高（{(f0_fn or yin).__name__}）：有聲 {len(v) / max(1, len(f0)):.0%}，中位數 {np.median(v) if len(v) else 0:.0f} Hz ===", flush=True)
     with torch.no_grad():
         feats = cv(torch.from_numpy(xin)[None])[0].numpy()
     valid = min(len(feats), p_len // 2 + 1)
@@ -155,10 +182,16 @@ if __name__ == "__main__":
     synth, _ = load_synth(pth)
     cv = load_contentvec()
     audio, _ = librosa.load(src, sr=SR, mono=True)
-    t = time.time()
-    out = convert(synth, cv, cfg, index, audio, rate, shift)
-    peak = np.abs(out).max()
-    if peak > 0:
-        out = out / peak * 0.9
-    sf.write(dst, out, cfg["sr"])
-    print(f"=== 完成：{len(audio) / SR:.1f} 秒的聲音，花了 {time.time() - t:.1f} 秒 → {dst} ===")
+    for tag, fn in [("yin", yin), ("swift", swift_f0)]:
+        t = time.time()
+        try:
+            out = convert(synth, cv, cfg, index, audio, rate, shift, f0_fn=fn)
+        except Exception as e:  # noqa: BLE001
+            print(f"=== {tag} 失敗：{e} ===")
+            continue
+        peak = np.abs(out).max()
+        if peak > 0:
+            out = out / peak * 0.9
+        path = dst.replace(".wav", f"_{tag}.wav")
+        sf.write(path, out, cfg["sr"])
+        print(f"=== {tag}：{len(audio) / SR:.1f} 秒的聲音，花了 {time.time() - t:.1f} 秒 → {os.path.basename(path)} ===")
