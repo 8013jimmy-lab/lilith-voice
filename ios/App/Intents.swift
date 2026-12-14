@@ -141,8 +141,11 @@ enum NotifySound {
         center.removeAllDeliveredNotifications()   // 上一輪的字幕收掉
 
         let total = Double(samples.count) / Double(sr)
-        let lines = sentences(text)
-        let times = lineTimes(samples, sr: sr, lines: lines)
+        let (start, span) = speechSpan(samples, sr: sr)
+        // iOS 的橫幅換太快會排隊、越來越慢，所以每條字幕至少停 minGap 秒
+        let count = max(1, Int(span / minGap))
+        let lines = sentences(text, count: count)
+        let times = lineTimes(lines, start: start, span: span)
 
         // 聲音：超過 28 秒才切段
         let parts = split(samples, sr: sr)
@@ -177,56 +180,49 @@ enum NotifySound {
         print("[Isla] 字幕 \(lines.count) 句、聲音 \(parts.count) 段，共 \(String(format: "%.1f", total)) 秒；時間 \(times.map { String(format: "%.1f", $0) })")
     }
 
-    /// 字幕一條固定幾個詞（英文 5 個詞；中文 8 個字），最後太短的併回前一條
-    static let wordsPerLine = 5
-    static let charsPerLineCJK = 8
+    /// 每條字幕最少停幾秒（太短 iOS 會排隊，字幕越來越慢）
+    static let minGap = 2.5
 
-    static func sentences(_ text: String) -> [String] {
+    /// 把文字平均切成 count 條（英文照詞、中文照字），每條字數差不多
+    static func sentences(_ text: String, count: Int) -> [String] {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let zh = BaseVoice.isChinese(t)
+        let units: [String] = zh ? t.filter { !$0.isWhitespace }.map { String($0) }
+                                 : t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !units.isEmpty else { return [t] }
+        let n = min(count, max(1, units.count / (zh ? 3 : 2)))   // 每條至少 2 個詞／3 個字
         var out: [String] = []
-        if BaseVoice.isChinese(t) {
-            let chars = Array(t.filter { !$0.isWhitespace })
-            var i = 0
-            while i < chars.count {
-                out.append(String(chars[i..<min(i + charsPerLineCJK, chars.count)]))
-                i += charsPerLineCJK
-            }
-            if out.count > 1, let last = out.last, last.count < 3 { out.removeLast(); out[out.count - 1] += last }
-        } else {
-            var i = 0
-            while i < words.count {
-                out.append(words[i..<min(i + wordsPerLine, words.count)].joined(separator: " "))
-                i += wordsPerLine
-            }
-            if out.count > 1, let last = out.last, last.split(separator: " ").count < 2 {
-                out.removeLast(); out[out.count - 1] += " " + last
-            }
+        for k in 0..<n {
+            let lo = units.count * k / n, hi = units.count * (k + 1) / n
+            out.append(units[lo..<hi].joined(separator: zh ? "" : " "))
         }
-        return out.isEmpty ? [t] : out
+        return out
     }
 
     /// 通知從排程到真的跳出來會慢一點，所以字幕提早排（App 裡可以調）
     static var lead: Double { Settings.shared.subLead }
 
-    /// 每條字幕開始的秒數：找出她真正開口到講完的範圍，照字數平均分配（不看停頓，節奏穩定）
-    static func lineTimes(_ a: [Float], sr: Int, lines: [String]) -> [Double] {
-        guard lines.count > 1 else { return [0] }
+    /// 她真正開口的時間和講話長度（去掉頭尾的安靜）
+    static func speechSpan(_ a: [Float], sr: Int) -> (Double, Double) {
         let win = sr / 50   // 20ms
         let nWin = a.count / win
+        guard nWin > 2 else { return (0, Double(a.count) / Double(sr)) }
         let secPerWin = Double(win) / Double(sr)
-        var rms = [Float](repeating: 0, count: max(nWin, 1))
+        var rms = [Float](repeating: 0, count: nWin)
         for w in 0..<nWin {
             var e: Float = 0
             for j in (w * win)..<((w + 1) * win) { e += a[j] * a[j] }
             rms[w] = (e / Float(win)).squareRoot()
         }
-        let loud = rms.sorted()[Int(Double(rms.count - 1) * 0.8)]
-        let thr = loud * 0.12
+        let thr = rms.sorted()[Int(Double(nWin - 1) * 0.8)] * 0.12
         let first = rms.firstIndex(where: { $0 > thr }) ?? 0
         let last = rms.lastIndex(where: { $0 > thr }) ?? (nWin - 1)
-        let start = Double(first) * secPerWin
-        let span = max(0.5, Double(last - first) * secPerWin)
+        return (Double(first) * secPerWin, max(0.5, Double(last - first) * secPerWin))
+    }
+
+    /// 每條字幕開始的秒數：照字數平均分配，節奏穩定
+    static func lineTimes(_ lines: [String], start: Double, span: Double) -> [Double] {
+        guard lines.count > 1 else { return [0] }
         let weights = lines.map { Double($0.count) }
         let totalW = weights.reduce(0, +)
         var times: [Double] = [0]
