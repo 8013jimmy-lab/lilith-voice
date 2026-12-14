@@ -402,7 +402,9 @@ async function chat(text, opts = {}) {
     if (dated.length) {
       const todays = dated.filter((l) => l.startsWith(today)).map((l) => "今天 " + l.slice(11));
       const later = dated.filter((l) => l.slice(0, 10) > today).slice(0, 4);
-      ctx = [`（今天是 ${today}）`, ...(todays.length ? todays : ["今天沒有行程"]), ...(later.length ? ["之後：", ...later] : [])].join("\n");
+      // 不是行程的行（例如「天氣：…」）原樣留著
+      const extras = lines.filter((l) => !/^\d{4}-\d{2}-\d{2}/.test(l)).slice(0, 6);
+      ctx = [`（今天是 ${today}）`, ...(todays.length ? todays : ["今天沒有行程"]), ...(later.length ? ["之後：", ...later] : []), ...extras].join("\n");
     }
   }
   text = String(text || "").trim().slice(0, 2000);
@@ -438,8 +440,8 @@ async function chat(text, opts = {}) {
       : `\n\n【他的行事曆（手機提供，台北時間）】\n${ctx}\n他問要做什麼、或跟這些有關時參考；沒列出的事不要編。`) : "";
   const sleepNote = brief ? await sleepInfo(opts.wake) : "";
   const briefRule = !brief ? "" : sleepNote + (EN
-      ? `\n\n【Morning briefing】He just woke up and his wake-up song finished. In 2–4 short spoken sentences, gently tell him what he has today from the calendar above: most important or earliest first, with times said naturally. If nothing is scheduled, say so lightly. No lists, no greetings longer than a few words. This overrides the length rule.`
-      : `\n\n【早安簡報】他剛起床、起床歌剛放完。用兩到四句短短的話，溫柔地告訴他今天行事曆上要做的事：最重要或最早的先說，時間用說的。沒有行程就輕輕帶過。不要條列，打招呼幾個字就好。這一則不受字數限制。`);
+      ? `\n\n【Morning briefing】He just woke up and his wake-up song finished. In 2–4 short spoken sentences, gently tell him what he has today from the calendar above: most important or earliest first, with times said naturally. If nothing is scheduled, say so lightly. If a 天氣/weather line is given, add one short natural phrase about it only when it matters (rain → take an umbrella, very cold or hot); otherwise skip it. No lists, no greetings longer than a few words. This overrides the length rule.`
+      : `\n\n【早安簡報】他剛起床、起床歌剛放完。用兩到四句短短的話，溫柔地告訴他今天行事曆上要做的事：最重要或最早的先說，時間用說的。沒有行程就輕輕帶過。如果有「天氣」那一行，只在需要時用一句話帶到（會下雨就提醒帶傘、很冷或很熱），平常就不用提。不要條列，打招呼幾個字就好。這一則不受字數限制。`);
   const system = (await getPersona()) + rule + fresh + taste + likedRule + listRule + sharedRule + ctxRule + briefRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
