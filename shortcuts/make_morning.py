@@ -60,7 +60,7 @@ A.append(act("is.workflow.actions.getvalueforkey", UUID=go, WFInput=att(out(m, "
 g = U()
 go_text = dict(out(go, "Dictionary Value"), Aggrandizements=[{"Type": "WFCoercionVariableAggrandizement",
                                                              "CoercionItemClass": "WFStringContentItem"}])
-cond = {"WFCondition": 4, "WFConditionalActionString": "no",
+cond = {"WFCondition": 5, "WFConditionalActionString": "yes",
         "WFInput": {"Type": "Variable", "Variable": att(go_text)}}
 A.append(act("is.workflow.actions.conditional", GroupingIdentifier=g, WFControlFlowMode=0, **cond,
              WFConditions={"Value": {"WFActionParameterFilterPrefix": 1, "WFActionParameterFilterTemplates": [cond]},
