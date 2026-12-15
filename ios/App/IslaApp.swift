@@ -41,6 +41,7 @@ struct ContentView: View {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
                 }
                 ScreenWatchSection()
+                ReelMouseSection()
                 Section("聲音") {
                     LabeledContent("音量 \(String(format: "%.2f", volume))") {
                         Slider(value: $volume, in: 0.2...1.5) { _ in Settings.shared.volume = Float(volume) }

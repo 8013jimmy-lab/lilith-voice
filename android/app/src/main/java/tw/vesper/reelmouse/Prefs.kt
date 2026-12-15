@@ -1,0 +1,78 @@
+package tw.vesper.reelmouse
+
+import android.content.Context
+
+/**
+ * 手勢設定。單位是「滑鼠的移動量」，不是 iPhone 的像素：
+ * iPhone 的輔助觸控會加速度，所以實際距離要在手機上試出來。
+ */
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("mouse", Context.MODE_PRIVATE)
+
+    /** 拖曳總距離（往上滑一支要拖多遠） */
+    var dragDistance: Int
+        get() = sp.getInt("dragDistance", 300)
+        set(v) = sp.edit().putInt("dragDistance", v).apply()
+
+    /** 每一步移動多少（越大越快、越像甩） */
+    var step: Int
+        get() = sp.getInt("step", 15)
+        set(v) = sp.edit().putInt("step", v).apply()
+
+    /** 每一步之間隔幾毫秒 */
+    var stepDelayMs: Int
+        get() = sp.getInt("stepDelayMs", 8)
+        set(v) = sp.edit().putInt("stepDelayMs", v).apply()
+
+    /** 每次滑之前，先把游標推到螢幕左邊再往右移，讓左右位置固定（避開右上角的控制中心） */
+    var homeX: Boolean
+        get() = sp.getBoolean("homeX", true)
+        set(v) = sp.edit().putBoolean("homeX", v).apply()
+
+    /** 從左邊往右移多少，到大約畫面中間 */
+    var centerX: Int
+        get() = sp.getInt("centerX", 180)
+        set(v) = sp.edit().putInt("centerX", v).apply()
+
+    // ───── 寶可夢丟球 ─────
+    /** 丟球前把游標推到最底，再往上移多少到寶貝球 */
+    var throwFromBottom: Int
+        get() = sp.getInt("throwFromBottom", 60)
+        set(v) = sp.edit().putInt("throwFromBottom", v).apply()
+
+    /** 丟球往上甩多遠 */
+    var throwDistance: Int
+        get() = sp.getInt("throwDistance", 260)
+        set(v) = sp.edit().putInt("throwDistance", v).apply()
+
+    /** 丟球每一步移動多少（越大越快，球飛越遠） */
+    var throwStep: Int
+        get() = sp.getInt("throwStep", 40)
+        set(v) = sp.edit().putInt("throwStep", v).apply()
+
+    /** 丟完球，游標從底部往上移多少回到滑 Reels 的高度 */
+    var reelFromBottom: Int
+        get() = sp.getInt("reelFromBottom", 400)
+        set(v) = sp.edit().putInt("reelFromBottom", v).apply()
+
+    // ───── 點螢幕上某個位置（寶可夢地圖） ─────
+    /** 游標從最左移到最右要多少滑鼠單位（校正用） */
+    var screenW: Int
+        get() = sp.getInt("screenW", 400)
+        set(v) = sp.edit().putInt("screenW", v).apply()
+
+    /** 游標從最底移到最頂要多少滑鼠單位（校正用） */
+    var screenH: Int
+        get() = sp.getInt("screenH", 860)
+        set(v) = sp.edit().putInt("screenH", v).apply()
+
+    /** 點擊時游標每一步移多少（小＝慢但準，iPhone 的加速度影響較小） */
+    var tapStep: Int
+        get() = sp.getInt("tapStep", 8)
+        set(v) = sp.edit().putInt("tapStep", v).apply()
+
+    /** 最後連過的 iPhone（藍牙位址），開 App 時自動重連 */
+    var hostAddress: String?
+        get() = sp.getString("host", null)
+        set(v) = sp.edit().putString("host", v).apply()
+}
