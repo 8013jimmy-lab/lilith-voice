@@ -74,7 +74,10 @@ class MouseService : Service() {
             "throw", "丟球" -> mouse.throwBall()
             "ok", "確定" -> mouse.ok()
             "close", "x", "關掉" -> mouse.close()
-            else -> if (cmd.startsWith("tap:") || cmd.startsWith("point:")) {
+            else -> if (cmd.startsWith("throw:")) {
+                val v = cmd.substringAfter(":").split(",").mapNotNull { it.trim().toFloatOrNull() }
+                if (v.size >= 2) mouse.throwFrom(v[0], v[1], v.getOrElse(2) { 1f }) else "格式要像 throw:0.5,0.88,1.0"
+            } else if (cmd.startsWith("tap:") || cmd.startsWith("point:")) {
                 val xy = cmd.substringAfter(":").split(",").mapNotNull { it.trim().toFloatOrNull() }
                 if (xy.size == 2) {
                     if (cmd.startsWith("tap:")) mouse.tapAt(xy[0], xy[1]) else mouse.pointAt(xy[0], xy[1])

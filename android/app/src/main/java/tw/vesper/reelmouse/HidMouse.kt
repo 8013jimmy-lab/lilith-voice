@@ -80,6 +80,13 @@ class HidMouse(
     /** 寶可夢：從中心點（寶貝球）按住快速往上甩 */
     fun throwBall() = enqueue("throw") { goHome(); drag(up = true, prefs.throwDistance, prefs.throwStep); sleep(150); goHome() }
 
+    /** 她看畫面決定的丟法：從 (fx, fy) 的寶貝球甩出去，力道 power（1 = 設定的「往上甩多遠」） */
+    fun throwFrom(fx: Float, fy: Float, power: Float) = enqueue("throw") {
+        pointTo(fx, fy)
+        drag(up = true, (prefs.throwDistance * power.coerceIn(0.3f, 2f)).toInt(), prefs.throwStep)
+        sleep(150); goHome()
+    }
+
     /** 移到螢幕上的某一點（0～1，左上角是 0,0）點一下，再回中心點 */
     fun tapAt(fx: Float, fy: Float) = enqueue("tap") { pointTo(fx, fy); click(); sleep(150); goHome() }
 

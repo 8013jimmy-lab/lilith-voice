@@ -251,6 +251,7 @@ struct ReelSwipeIntent: AppIntent {
 
     static func normalize(_ s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if t.hasPrefix("throw:") { return t }
         if t.hasPrefix("tap:") || t.hasPrefix("point:") { return t }
         if t == "ok" || t.contains("確定") || t.contains("確認") { return "ok" }
         if t == "close" || t == "x" || t.contains("關") || t.contains("逃") { return "close" }
