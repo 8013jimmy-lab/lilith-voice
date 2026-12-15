@@ -113,7 +113,7 @@ class HidMouse(
             left -= s
         }
         sleep(15)
-        report(0, 0, 0)
+        release()
         sleep(120)
         // 游標移回原本的高度（用一樣的速度，iPhone 的加速度才會一樣，不會越跑越偏）
         moveSteps(0, -dir * dist)
@@ -131,7 +131,12 @@ class HidMouse(
 
     private fun click() {
         report(1, 0, 0); sleep(60)
-        report(0, 0, 0)
+        release()
+    }
+
+    /** 放開按鍵：送三次，避免藍牙丟包讓按鍵一直按著 */
+    private fun release() {
+        repeat(3) { report(0, 0, 0); sleep(15) }
     }
 
     private fun backToReel() {
@@ -167,7 +172,8 @@ class HidMouse(
             sleep(6)
             left -= s
         }
-        report(0, 0, 0)
+        // 還在往上甩的時候就放開（球要靠放開瞬間的速度飛出去）；多送幾次確保 iPhone 收到
+        release()
         sleep(150)
         // 回到滑 Reels 的高度：先推到底再往上
         repeat(pushesY()) { report(0, 0, 127); sleep(4) }
@@ -206,10 +212,16 @@ class HidMouse(
         val d = host ?: return
         val x = dx.coerceIn(-127, 127).toByte()
         val y = dy.coerceIn(-127, 127).toByte()
-        val ok = if (bootProtocol) {
-            h.sendReport(d, 0, byteArrayOf(buttons.toByte(), x, y))
-        } else {
-            h.sendReport(d, REPORT_ID, byteArrayOf(buttons.toByte(), x, y, 0))
+        // 藍牙忙的時候 sendReport 會回 false（報告被丟掉）；重試幾次，免得「放開」沒送到、球一直黏在手上
+        var ok = false
+        for (i in 0 until 4) {
+            ok = if (bootProtocol) {
+                h.sendReport(d, 0, byteArrayOf(buttons.toByte(), x, y))
+            } else {
+                h.sendReport(d, REPORT_ID, byteArrayOf(buttons.toByte(), x, y, 0))
+            }
+            if (ok) break
+            sleep(6)
         }
         if (!ok && abs(dx) + abs(dy) + buttons > 0) log("送出滑鼠動作失敗（連線斷了？）")
     }
