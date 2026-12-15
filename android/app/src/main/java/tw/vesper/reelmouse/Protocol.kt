@@ -1,0 +1,21 @@
+package tw.vesper.reelmouse
+
+import java.util.UUID
+
+/**
+ * iPhone（Vesper App）和 OPPO 之間的藍牙 BLE 約定。
+ * iOS 那邊的 ios/App/ReelMouse.swift 用的是同一組 UUID，改的話兩邊要一起改。
+ *
+ * 指令：把 UTF-8 文字寫進 COMMAND 特徵值
+ *   "next"   下一支（按住往上拖）
+ *   "prev"   上一支（按住往下拖）
+ *   "center" 游標歸位（不點擊）
+ * 結果：STATUS 特徵值（可讀、可訂閱）會變成 "ok:next"、"err:沒有連上 iPhone" 這類文字。
+ */
+object Protocol {
+    val SERVICE: UUID = UUID.fromString("6f0a0001-7c3e-4b8e-9d2a-5e1f3c4b2a10")
+    val COMMAND: UUID = UUID.fromString("6f0a0002-7c3e-4b8e-9d2a-5e1f3c4b2a10")
+    val STATUS: UUID = UUID.fromString("6f0a0003-7c3e-4b8e-9d2a-5e1f3c4b2a10")
+    /** 標準的「用戶端特徵設定」描述元，iPhone 訂閱通知時會寫它 */
+    val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+}

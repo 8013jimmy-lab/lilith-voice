@@ -35,7 +35,8 @@ drive.mount('/content/drive')
 1. Xcode → File → New → Project → **iOS App**，Interface 選 **SwiftUI**，Language 選 **Swift**。
 2. Team 選你的 Apple ID（沒有就按 Add Account 登入）。
 3. 刪掉 Xcode 自動產生的 `ContentView.swift` 和 App 主檔（移到垃圾桶）。
-4. 把 `ios/App/` 裡的 6 個 `.swift` 檔拖進專案，勾選「Copy items if needed」。
+4. 把 `ios/App/` 裡的 `.swift` 檔全部拖進專案，勾選「Copy items if needed」。
+   有 `ReelMouse.swift`（叫舊 OPPO 滑 Reels）的話，Info 要加 `Privacy - Bluetooth Always Usage Description`，Background Modes 勾 **Uses Bluetooth LE accessories**，見 `android/README.md`。
 5. 把雲端硬碟的 `lilith_coreml` 資料夾下載到 Mac，改名成 **Models**（可以刪掉 `test_*.wav`），拖進專案，選 **Create folder references**（會是藍色資料夾），Target 要勾。第一次說話時 App 會在手機上編譯模型，要等一下。
 6. 如果出現一堆 Swift 6 / concurrency 錯誤：點專案 → Build Settings → 搜尋 `Swift Language Version` → 改成 **Swift 5**；搜尋 `Default Actor Isolation` → 改成 **nonisolated**。
 

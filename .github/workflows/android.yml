@@ -1,0 +1,29 @@
+# 建 OPPO 上的「Vesper 滑鼠」APK。只有 android/ 改了才跑；Netlify 不看這裡，不會部署。
+name: Android APK
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../VesperMouse.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VesperMouse-apk
+          path: VesperMouse.apk

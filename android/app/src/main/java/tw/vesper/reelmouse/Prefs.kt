@@ -1,0 +1,41 @@
+package tw.vesper.reelmouse
+
+import android.content.Context
+
+/**
+ * 手勢設定。單位是「滑鼠的移動量」，不是 iPhone 的像素：
+ * iPhone 的輔助觸控會加速度，所以實際距離要在手機上試出來。
+ */
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("mouse", Context.MODE_PRIVATE)
+
+    /** 拖曳總距離（往上滑一支要拖多遠） */
+    var dragDistance: Int
+        get() = sp.getInt("dragDistance", 300)
+        set(v) = sp.edit().putInt("dragDistance", v).apply()
+
+    /** 每一步移動多少（越大越快、越像甩） */
+    var step: Int
+        get() = sp.getInt("step", 15)
+        set(v) = sp.edit().putInt("step", v).apply()
+
+    /** 每一步之間隔幾毫秒 */
+    var stepDelayMs: Int
+        get() = sp.getInt("stepDelayMs", 8)
+        set(v) = sp.edit().putInt("stepDelayMs", v).apply()
+
+    /** 每次滑之前，先把游標推到螢幕左邊再往右移，讓左右位置固定（避開右上角的控制中心） */
+    var homeX: Boolean
+        get() = sp.getBoolean("homeX", true)
+        set(v) = sp.edit().putBoolean("homeX", v).apply()
+
+    /** 從左邊往右移多少，到大約畫面中間 */
+    var centerX: Int
+        get() = sp.getInt("centerX", 180)
+        set(v) = sp.edit().putInt("centerX", v).apply()
+
+    /** 最後連過的 iPhone（藍牙位址），開 App 時自動重連 */
+    var hostAddress: String?
+        get() = sp.getString("host", null)
+        set(v) = sp.edit().putString("host", v).apply()
+}
