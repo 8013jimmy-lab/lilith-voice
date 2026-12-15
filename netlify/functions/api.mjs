@@ -479,6 +479,12 @@ async function chat(text, opts = {}) {
   const lists = ((await store().get("playlists", { type: "json" })) || []).slice(-10);
   const listRule = lists.length ? `\n\n【他的歌單】\n${lists.map((x) => `- ${x.title || "歌單"}：https://music.youtube.com/watch?list=${x.list}`).join("\n")}\n他要你放他的歌單、或從歌單挑歌時，直接用 website 工具打開對應網址（會直接開始播），不用先問。` : "";
   const liked = ((await store().get("songs", { type: "json" })) || []).slice(-30).map((x) => [x.title, x.author].filter(Boolean).join(" / ")).filter(Boolean);
+  // 找過的歌記起來：下次直接放，不用再 web_search（比較快）
+  const known = [
+    ...((await store().get("songcache", { type: "json" })) || []).slice(-80).map((x) => `${x.q}：https://www.youtube.com/watch?v=${x.id}`),
+    ...((await store().get("songs", { type: "json" })) || []).filter((x) => x.id && x.title).slice(-40).map((x) => `${[x.title, x.author].filter(Boolean).join(" / ")}：https://www.youtube.com/watch?v=${x.id}`),
+  ];
+  const knownRule = known.length ? `\n\n【已經找過連結的歌】\n${known.join("\n")}\n他要放的歌在這裡面時，直接呼叫 music 工具並把這個網址當 video_url，不要再 web_search。` : "";
   const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n他要你放歌、推薦歌或說「放我喜歡的」時，以這些為口味參考。` : "";
   // 捷徑從手機帶來的今天／明天行事曆（Duet 也會把事情放進行事曆）
   const ctxRule = ctx ? (EN
@@ -493,7 +499,7 @@ async function chat(text, opts = {}) {
   const memRule = memory.length
     ? `\n\n【你記得關於他的事（以這裡為準，比聊天紀錄新）】\n- ${memory.join("\n- ")}\n時間用台北時區只是時區，不代表他住在台北；地點、天氣、附近的店，以他住的地方為準。`
     : "\n\n時間用台北時區只是時區，不代表他住在台北。";
-  const system = persona + memRule + rule + fresh + taste + likedRule + listRule + sharedRule + ctxRule + briefRule;
+  const system = persona + memRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + briefRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
@@ -519,6 +525,8 @@ ${didRule}`;
         const mems = rich.actions.filter((a) => a.type === "remember" && a.fact);
         if (mems.length) await saveMemory(mems);
         rich.actions = rich.actions.filter((a) => a.type !== "remember");
+        const hits = rich.actions.filter((a) => a.kind === "music" && /watch\?v=/.test(a.url || "") && a.query);
+        if (hits.length) await saveSongCache(hits).catch(() => {});
         extra = { actions: rich.actions, links: rich.links };
         if (!reply && mems.length) reply = EN ? "Mm, I'll remember that." : "嗯，我記住了。";
         if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
@@ -613,6 +621,19 @@ async function game(req) {
   } catch (e) {
     return gameJson({ error: String(e?.message || e) }, 502);
   }
+}
+
+async function saveSongCache(hits) {
+  const arr = (await store().get("songcache", { type: "json" })) || [];
+  for (const h of hits) {
+    const id = (h.url.match(/v=([\w-]{11})/) || [])[1];
+    if (!id) continue;
+    const q = String(h.query).trim().slice(0, 60);
+    const i = arr.findIndex((x) => x.q.toLowerCase() === q.toLowerCase());
+    if (i >= 0) arr.splice(i, 1);
+    arr.push({ q, id });
+  }
+  await store().setJSON("songcache", arr.slice(-150));
 }
 
 // 存下他分享的 YouTube 歌曲或歌單（標題用 oEmbed 查，不用金鑰）
