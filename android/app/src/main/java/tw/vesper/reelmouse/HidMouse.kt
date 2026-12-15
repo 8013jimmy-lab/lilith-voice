@@ -81,6 +81,12 @@ class HidMouse(
     /** 移到螢幕上的某一點（0～1，左上角是 0,0）並點一下 */
     fun tapAt(fx: Float, fy: Float) = enqueue("tap") { pointTo(fx, fy); click(); sleep(150); backToReel() }
 
+    /** 按「確定」 */
+    fun ok() = tapAt(prefs.okXPct / 100f, prefs.okYPct / 100f)
+
+    /** 按「X」關掉／逃跑 */
+    fun close() = tapAt(prefs.closeXPct / 100f, prefs.closeYPct / 100f)
+
     /** 只移過去不點（校正用） */
     fun pointAt(fx: Float, fy: Float) = enqueue("point") { pointTo(fx, fy) }
 

@@ -46,6 +46,22 @@ class Prefs(context: Context) {
         get() = sp.getInt("ballYPct", 88)
         set(v) = sp.edit().putInt("ballYPct", v).apply()
 
+    /** 抓到後的「確定／OK」按鈕位置（%） */
+    var okXPct: Int
+        get() = sp.getInt("okXPct", 50)
+        set(v) = sp.edit().putInt("okXPct", v).apply()
+    var okYPct: Int
+        get() = sp.getInt("okYPct", 85)
+        set(v) = sp.edit().putInt("okYPct", v).apply()
+
+    /** 關掉／逃跑的 X 按鈕位置（%） */
+    var closeXPct: Int
+        get() = sp.getInt("closeXPct", 9)
+        set(v) = sp.edit().putInt("closeXPct", v).apply()
+    var closeYPct: Int
+        get() = sp.getInt("closeYPct", 8)
+        set(v) = sp.edit().putInt("closeYPct", v).apply()
+
     /** 丟球往上甩多遠 */
     var throwDistance: Int
         get() = sp.getInt("throwDistance", 3000)

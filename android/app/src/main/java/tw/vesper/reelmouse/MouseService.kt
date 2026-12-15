@@ -72,6 +72,8 @@ class MouseService : Service() {
             "prev", "previous", "上一支" -> mouse.prev()
             "center", "home" -> mouse.center()
             "throw", "丟球" -> mouse.throwBall()
+            "ok", "確定" -> mouse.ok()
+            "close", "x", "關掉" -> mouse.close()
             else -> if (cmd.startsWith("tap:") || cmd.startsWith("point:")) {
                 val xy = cmd.substringAfter(":").split(",").mapNotNull { it.trim().toFloatOrNull() }
                 if (xy.size == 2) {

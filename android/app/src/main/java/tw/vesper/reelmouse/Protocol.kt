@@ -11,6 +11,8 @@ import java.util.UUID
  *   "prev"   上一支（按住往下拖）
  *   "center" 游標歸位（不點擊）
  *   "throw"  寶可夢丟球（游標到底部中間的寶貝球，按住快速往上甩）
+ *   "ok"     按「確定／OK」（位置在 App 設定）
+ *   "close"  按左上角的 X（關掉／逃跑）
  *   "tap:x,y"   移到螢幕 (x, y) 點一下，x、y 是 0～1（左上角 0,0），例如 tap:0.42,0.55
  *   "point:x,y" 只移過去不點（校正用）
  * 結果：STATUS 特徵值（可讀、可訂閱）會變成 "ok:next"、"err:沒有連上 iPhone" 這類文字。

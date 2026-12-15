@@ -237,7 +237,7 @@ struct ReelSwipeIntent: AppIntent {
     static let description = IntentDescription("叫舊 OPPO 假裝藍牙滑鼠，在 IG Reels 往上滑（下一支）或往下滑（上一支）。")
     static let openAppWhenRun: Bool = false
 
-    @Parameter(title: "動作", description: "next（下一支）、prev（上一支）、center（游標歸位）或 throw（寶可夢丟球）", default: "next")
+    @Parameter(title: "動作", description: "next（下一支）、prev（上一支）、center（游標歸位）、throw（寶可夢丟球）、ok（按確定）或 close（按 X）", default: "next")
     var command: String
 
     static var parameterSummary: some ParameterSummary {
@@ -252,6 +252,8 @@ struct ReelSwipeIntent: AppIntent {
     static func normalize(_ s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if t.hasPrefix("tap:") || t.hasPrefix("point:") { return t }
+        if t == "ok" || t.contains("確定") || t.contains("確認") { return "ok" }
+        if t == "close" || t == "x" || t.contains("關") || t.contains("逃") { return "close" }
         if t.contains("throw") || t.contains("丟") || t.contains("球") { return "throw" }
         if t.contains("prev") || t.contains("上") || t.contains("back") { return "prev" }
         if t.contains("center") || t.contains("home") || t.contains("歸位") { return "center" }
