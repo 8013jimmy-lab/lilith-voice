@@ -294,7 +294,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "music",
-    description: "Play music on the user's iPhone (YouTube Music). Before calling, do ONE web_search to find the song's YouTube video URL and pass it as video_url, so it starts playing directly. Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) you to play / put on a song, artist, album or kind of music. Not for talking about music.",
+    description: "Play music on the user's iPhone (YouTube Music). Before calling, do ONE web_search to find the song's YouTube video URL and pass it as video_url, so it starts playing directly. Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) you to play / put on a song, artist, album or kind of music. Asking for a song at all — 放歌、放一首、再放一首、再一首、來首歌、放點音樂 — counts as asking: you MUST call this tool (pick the song yourself if he didn't name one). Never just name or announce a song in your reply without calling this tool; if you say you're playing something, you must have called it. (下一首/上一首 of what is already playing is the media tool.) Not for talking about music.",
     input_schema: {
       type: "object",
       properties: {
