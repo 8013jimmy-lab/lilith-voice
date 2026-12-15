@@ -90,6 +90,14 @@ class HidMouse(
     /** 移到螢幕上的某一點（0～1，左上角是 0,0）點一下，再回中心點 */
     fun tapAt(fx: Float, fy: Float) = enqueue("tap") { pointTo(fx, fy); click(); sleep(150); goHome() }
 
+    /** 自動校正：在 iPhone 的校正網頁上依序點三個位置（和 site/calib.html 一樣），網頁會算出正確的數字 */
+    fun autoCalibrate() = enqueue("calib") {
+        for ((x, y) in listOf(0.25f to 0.75f, 0.75f to 0.25f, 0.5f to 0.5f)) {
+            pointTo(x, y); click(); sleep(500)
+        }
+        goHome()
+    }
+
     /** 按「確定」 */
     fun ok() = tapAt(prefs.okXPct / 100f, prefs.okYPct / 100f)
 

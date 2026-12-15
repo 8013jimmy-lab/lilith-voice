@@ -188,9 +188,12 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
       if (a.app === "netflix" && !/\/watch\//.test(a.url) && nfFound[0]) a.url = `https://www.netflix.com/watch/${nfFound[0]}`;
       if (a.app === "youtube" && !/watch\?v=/.test(a.url) && found[0]) a.url = `https://www.youtube.com/watch?v=${found[0]}`;
     }
-    for (const a of actions) if (a.type === "swipe" && a.command === "tap") {
+    for (const a of actions) if (a.type === "swipe") {
       const f = (v) => Math.min(1, Math.max(0, Number(v) || 0.5)).toFixed(3);
-      a.command = `tap:${f(a.x)},${f(a.y)}`;
+      if (a.command === "tap") a.command = `tap:${f(a.x)},${f(a.y)}`;
+      else if (a.command === "throw" && a.x != null && a.y != null)
+        // 藍牙一次最多 20 字，所以只留兩位小數：throw:0.50,0.88,1.0
+        a.command = `throw:${(+f(a.x)).toFixed(2)},${(+f(a.y)).toFixed(2)},${Math.min(1.5, Math.max(0.5, Number(a.power) || 1)).toFixed(1)}`;
     }
     const searched = blocks.some((b) => b.type === "server_tool_use");
     if (!reply && !actions.length) throw new Error(`Claude 沒有回覆（${d.stop_reason || "?"}：${blocks.map((b) => b.type).join(",") || "空"}）`);
@@ -347,13 +350,14 @@ const ACTION_TOOLS = [
   },
   {
     name: "swipe",
-    description: "Swipe Instagram Reels / short videos on his iPhone (an old Android phone acts as a Bluetooth mouse and drags the screen). next = 下一支、下一個、換一支、滑掉; prev = 上一支、上一個、剛剛那支、滑回去. throw = throw a Poké Ball in Pokémon GO (丟球、幫我抓、再丟一顆; he must already be on the catch screen). tap = tap one spot on his screen, e.g. a Pokémon on the Pokémon GO map (點那隻、幫我點寶可夢) — only when you can see his screen frames; give x,y of the target's center. Use this (not media) when he is watching Reels or short videos; 下一首 for a song is media. Call it ONLY when his latest message explicitly asks for it right now.",
+    description: "Swipe Instagram Reels / short videos on his iPhone (an old Android phone acts as a Bluetooth mouse and drags the screen). next = 下一支、下一個、換一支、滑掉; prev = 上一支、上一個、剛剛那支、滑回去. throw = throw a Poké Ball in Pokémon GO (丟球、幫我抓、再丟一顆; he must already be on the catch screen). ok = press the OK / 確定 button (e.g. after a catch: 按確定、OK、好了); close = press the X at the top-left (關掉、逃跑、按叉叉). tap = tap one spot on his screen, e.g. a Pokémon on the Pokémon GO map (點那隻、幫我點寶可夢) — only when you can see his screen frames; give x,y of the target's center. Use this (not media) when he is watching Reels or short videos; 下一首 for a song is media. Call it ONLY when his latest message explicitly asks for it right now.",
     input_schema: {
       type: "object",
       properties: {
-        command: { type: "string", enum: ["next", "prev", "throw", "tap"] },
+        command: { type: "string", enum: ["next", "prev", "throw", "tap", "ok", "close"] },
         x: { type: "number", description: "Only for tap: horizontal position 0–1 in the LAST screen frame (0 = left edge)" },
         y: { type: "number", description: "Only for tap: vertical position 0–1 in the LAST screen frame (0 = top edge)" },
+        power: { type: "number", description: "Only for throw when you can see the screen: 0.5 (soft) – 1.5 (hard). Give x,y of the Poké Ball center too." },
       },
       required: ["command"],
     },
@@ -409,7 +413,7 @@ function confirmText(a) {
     if (a.type === "message") return `Okay, here's the message for ${a.to}. Check it before sending.`;
     if (a.type === "music") return `Okay, playing ${a.query}.`;
     if (a.type === "media") return { pause: "Okay, paused.", play: "Okay, resuming.", next: "Next one.", previous: "Going back one." }[a.command] || "Okay.";
-    if (a.type === "swipe") return String(a.command).startsWith("tap:") ? "Got it, tapping that one." : a.command === "throw" ? "Here goes!" : a.command === "prev" ? "Back one." : "Next.";
+    if (a.type === "swipe") return a.command === "ok" ? "Okay." : a.command === "close" ? "Closing it." : String(a.command).startsWith("tap:") ? "Got it, tapping that one." : a.command === "throw" ? "Here goes!" : a.command === "prev" ? "Back one." : "Next.";
     if (a.type === "open") return a.kind === "maps" ? `Okay, opening the map for ${a.title}.` : a.kind === "music" ? `Okay, playing ${a.title}.` : `Okay, opening ${a.title}.`;
     if (a.type === "app") return `Okay, opening ${a.title}.`;
     return "Okay, done.";
@@ -420,7 +424,7 @@ function confirmText(a) {
   if (a.type === "message") return `好，傳給${a.to}的訊息幫你寫好了，送出前看一下喔。`;
   if (a.type === "music") return `好，放${a.query}給你聽。`;
   if (a.type === "media") return { pause: "好，先停下來。", play: "好，繼續播。", next: "換下一首。", previous: "回到上一首。" }[a.command] || "好。";
-  if (a.type === "swipe") return String(a.command).startsWith("tap:") ? "好，點牠。" : a.command === "throw" ? "丟了！" : a.command === "prev" ? "上一支。" : "下一支。";
+  if (a.type === "swipe") return a.command === "ok" ? "好。" : a.command === "close" ? "關掉囉。" : String(a.command).startsWith("tap:") ? "好，點牠。" : a.command === "throw" ? "丟了！" : a.command === "prev" ? "上一支。" : "下一支。";
   if (a.type === "open") return a.kind === "maps" ? `好，幫你打開${a.title}的地圖。` : a.kind === "music" ? `好，放${a.title}給你聽。` : `好，幫你打開${a.title}。`;
   if (a.type === "app") return `好，幫你打開${a.title}。`;
   return "好，幫你弄好了。";
@@ -560,6 +564,29 @@ async function saveTraits(items) {
   }
   await store().setJSON("traits", prune(arr, 200));
   console.log("traits saved:", items.map((i) => i.trait).join(" | "));
+}
+
+const AUTO_RULE = `You are auto-playing Pokémon GO on his phone (an alt account). The images are his iPhone screen, oldest to newest; decide from the LAST one.
+Do exactly ONE next step by calling the swipe tool once, or call nothing and reply WAIT or STOP.
+- Map with a wild Pokémon visible: command=tap, x,y = center of the Pokémon nearest his avatar (never PokéStops, gyms, other players or his avatar).
+- Map with no Pokémon: WAIT.
+- Encounter screen (a Pokémon in front, Poké Ball at the bottom): command=throw, x,y = center of the Poké Ball, power 0.5–1.5 (Pokémon far away / small / high on screen → stronger; default 1.0).
+- Ball wobbling, catch animation, loading, transitions: WAIT.
+- Caught / Gotcha / Pokédex entry / any OK or 確定 button: command=tap on that button.
+- Pokémon fled, or a popup with an X: command=tap on the X / close button.
+- A warning, ban or "cheating" message, a login or error screen, out of Poké Balls, or not Pokémon GO: STOP.
+Text reply: one word — WAIT, STOP, or GO (when you called the tool). x,y are fractions 0–1 of the image (top-left 0,0).`;
+
+async function autoStep(frames) {
+  if (!frames.length) return { text: "STOP", why: "沒有螢幕畫面（螢幕廣播沒開？）" };
+  const tool = ACTION_TOOLS.find((t) => t.name === "swipe");
+  const r = await claude(AUTO_RULE, [{ role: "user", parts: [{ text: "下一步？" }] }], 300, {
+    timeout: 20000, rich: true, tools: [tool],
+    images: frames.map((f) => ({ data: f.data, media_type: "image/jpeg" })),
+  });
+  const a = (r.actions || []).find((x) => x.type === "swipe");
+  const text = a ? "GO" : /STOP/i.test(r.text || "") ? "STOP" : "WAIT";
+  return a ? { text, action: "swipe", command: a.command } : { text };
 }
 
 async function chat(text, opts = {}) {
@@ -886,6 +913,8 @@ export default async (req) => {
         const img = req.method === "POST" && body.image ? { data: body.image, media_type: body.mime || "image/jpeg" } : null;
         // 螢幕畫面（Vesper App 的「Vesper 看著回答」送來）：frames = [{data, ago}]（最多 4 張），heard = 影片聲音轉的文字
         const frames = req.method === "POST" && Array.isArray(body.frames) ? body.frames.slice(-4).map((f) => ({ data: String(f.data || ""), ago: Number(f.ago) || 0 })) : [];
+        // 寶可夢全自動：捷徑每幾秒送「[AUTO]」＋螢幕畫面，她只決定下一步（不寫進聊天紀錄、不用人設）
+        if (String(text || "").startsWith("[AUTO]")) return json(await autoStep(frames));
         const msg = await chat(text, { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake"), image: img, frames, heard: body.heard });
         // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
         let v = (await store().get("voice", { type: "json" })) || {};

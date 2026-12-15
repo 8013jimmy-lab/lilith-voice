@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="校正">
+<title>Vesper 滑鼠校正</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #eee; font: 16px -apple-system, "PingFang TC", sans-serif;
+    -webkit-user-select: none; user-select: none; touch-action: none; overflow: hidden; }
+  #pad { position: fixed; inset: 0; }
+  .target { position: fixed; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 2px solid #4cc; border-radius: 50%; }
+  .hit { position: fixed; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #f66; }
+  /* 面板放在最上面、不擋點擊（只有輸入框和按鈕能點），三個圈圈都在它下面 */
+  #panel { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 6px); transform: translateX(-50%); width: min(92vw, 380px);
+    background: #222d; border-radius: 14px; padding: 8px 12px; line-height: 1.4; font-size: 14px; pointer-events: none; }
+  #panel input, #panel button { pointer-events: auto; }
+  #panel h1 { font-size: 18px; margin: 0 0 6px; }
+  #panel input { width: 70px; font-size: 16px; padding: 4px 6px; border-radius: 8px; border: 1px solid #555; background: #111; color: #fff; }
+  #panel button { font-size: 14px; padding: 4px 10px; border-radius: 8px; border: 0; background: #4cc; color: #000; }
+  .big { font-size: 22px; font-weight: 700; color: #4cc; }
+  .warn { color: #fc6; }
+  #standalone { color: #fc6; }
+</style>
+</head>
+<body>
+<div id="pad"></div>
+<div id="panel">
+  <div id="standalone"></div>
+  <div>左右 <input id="w" inputmode="numeric"> 上下 <input id="h" inputmode="numeric"> <button id="reset">重來</button></div>
+  <div id="msg">填 OPPO 現在的「最左到最右」「最底到最頂」，再到 OPPO 按「🧭 自動校正」。</div>
+</div>
+<script>
+// OPPO 依序點這三個位置（和 Android App 的「自動校正」一樣，0～1，左上角 0,0）
+const T = [[0.25, 0.75], [0.75, 0.25], [0.5, 0.5]];
+const hits = [];
+const $ = (id) => document.getElementById(id);
+try { $("w").value = localStorage.getItem("calW") || ""; $("h").value = localStorage.getItem("calH") || ""; } catch (e) {}
+for (const id of ["w", "h"]) $(id).addEventListener("input", () => { try { localStorage.setItem(id === "w" ? "calW" : "calH", $(id).value); } catch (e) {} });
+
+const full = window.navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+$("standalone").textContent = full ? "" : "⚠️ 要從主畫面打開才是全螢幕：Safari 分享 →「加入主畫面」，再從主畫面點「校正」。";
+
+function draw() {
+  document.querySelectorAll(".target,.hit").forEach((e) => e.remove());
+  T.forEach(([x, y]) => { const d = document.createElement("div"); d.className = "target"; d.style.left = x * 100 + "vw"; d.style.top = y * 100 + "vh"; document.body.appendChild(d); });
+  hits.forEach(([x, y]) => { const d = document.createElement("div"); d.className = "hit"; d.style.left = x * 100 + "vw"; d.style.top = y * 100 + "vh"; document.body.appendChild(d); });
+}
+draw();
+
+window.addEventListener("pointerdown", (e) => {
+  if (e.target.closest("input,button")) return;
+  if (hits.length >= 3) return;
+  hits.push([e.clientX / window.innerWidth, e.clientY / window.innerHeight]);
+  draw();
+  $("msg").textContent = `收到第 ${hits.length} 下`;
+  if (hits.length === 3) result();
+});
+$("reset").addEventListener("click", () => { hits.length = 0; draw(); $("msg").textContent = "到 OPPO 再按一次「🧭 自動校正」。"; });
+
+function result() {
+  // 游標每次都從左下角出發：往右走 f·W 個單位、往上走 (1−f)·H 個單位。
+  // 實際只走到 a（左右）和 1−a（從底往上），所以正確的數字 = 目前的數字 × 目標 ÷ 實際。
+  let kx = 0, ky = 0, nx = 0, ny = 0;
+  T.forEach(([fx, fy], i) => {
+    const [ax, ay] = hits[i];
+    if (ax > 0.02) { kx += fx / ax; nx++; }
+    if (1 - ay > 0.02) { ky += (1 - fy) / (1 - ay); ny++; }
+  });
+  kx = nx ? kx / nx : 1; ky = ny ? ky / ny : 1;
+  // 三個點算出來差很多 → 可能沒有真的撞到角落或有漏收
+  const spread = (k, idx) => Math.max(...T.map(([fx, fy], i) => {
+    const a = hits[i][idx]; const v = idx === 0 ? fx / a : (1 - fy) / (1 - a); return Math.abs(v / k - 1);
+  }));
+  const W = Number($("w").value), H = Number($("h").value);
+  const nW = W ? Math.round(W * kx) : null, nH = H ? Math.round(H * ky) : null;
+  const near = Math.abs(kx - 1) < 0.03 && Math.abs(ky - 1) < 0.03;
+  $("msg").innerHTML =
+    (nW && nH
+      ? `請在 OPPO 填：<br>最左到最右 <span class="big">${nW}</span><br>最底到最頂 <span class="big">${nH}</span>`
+      : `左右要 × <span class="big">${kx.toFixed(2)}</span>，上下要 × <span class="big">${ky.toFixed(2)}</span>（上面填了目前的數字，就會直接幫你算好）`) +
+    (near ? `<br>已經很準了 👍` : `<br>填好、儲存後再按一次「重來」和「自動校正」確認。`) +
+    (spread(kx, 0) > 0.15 || spread(ky, 1) > 0.15 ? `<br><span class="warn">三個點差很多：可能游標沒撞到角落，或藍牙漏收。再試一次。</span>` : "");
+}
+</script>
+</body>
+</html>

@@ -125,6 +125,10 @@ class MainActivity : Activity() {
             button("移到 X") { withMouse { it.pointAt(prefs.closeXPct / 100f, prefs.closeYPct / 100f) } },
         ))
 
+        col.addView(row(
+            button("🧭 自動校正（先在 iPhone 打開校正網頁）") { withMouse { it.autoCalibrate() } },
+        ))
+
         col.addView(header("3. 微調游標位置"))
         col.addView(row(
             button("←") { withMouse { it.nudge(-30, 0) } },
