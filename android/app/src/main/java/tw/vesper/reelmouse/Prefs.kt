@@ -93,6 +93,14 @@ class Prefs(context: Context) {
         get() = sp.getInt("tapStep", 8)
         set(v) = sp.edit().putInt("tapStep", v).apply()
 
+    /** 中心點（%）：每個動作的起點和終點。放在能滑 Reels、又剛好在寶貝球上的地方 */
+    var homeXPct: Int
+        get() = sp.getInt("homeXPct", 50)
+        set(v) = sp.edit().putInt("homeXPct", v).apply()
+    var homeYPct: Int
+        get() = sp.getInt("homeYPct", 88)
+        set(v) = sp.edit().putInt("homeYPct", v).apply()
+
     /** 最後連過的 iPhone（藍牙位址），開 App 時自動重連 */
     var hostAddress: String?
         get() = sp.getString("host", null)

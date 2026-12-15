@@ -68,18 +68,20 @@ class HidMouse(
         adapter?.bondedDevices?.toList()?.sortedBy { it.name ?: "" } ?: emptyList()
 
     // ───────── 手勢 ─────────
+    // 每個動作都從「中心點」開始、做完回到中心點。中心點是他自己選的位置（同時能滑 Reels、也剛好在寶貝球上）。
+    // 回中心點的方法固定：先推到左下角撞牆，再用慢速移到中心點，所以不管游標原本在哪，起點都一樣。
 
-    /** 下一支：按住往上拖 */
-    fun next() = enqueue("next") { swipe(up = true) }
+    /** 下一支：從中心點按住往上拖 */
+    fun next() = enqueue("next") { goHome(); drag(up = true, prefs.dragDistance, prefs.step); goHome() }
 
-    /** 上一支：按住往下拖 */
-    fun prev() = enqueue("prev") { swipe(up = false) }
+    /** 上一支：從中心點按住往下拖 */
+    fun prev() = enqueue("prev") { goHome(); drag(up = false, prefs.dragDistance, prefs.step); goHome() }
 
-    /** 寶可夢：游標到寶貝球（畫面底部中間），按住快速往上甩 */
-    fun throwBall() = enqueue("throw") { throwBallNow() }
+    /** 寶可夢：從中心點（寶貝球）按住快速往上甩 */
+    fun throwBall() = enqueue("throw") { goHome(); drag(up = true, prefs.throwDistance, prefs.throwStep); sleep(150); goHome() }
 
-    /** 移到螢幕上的某一點（0～1，左上角是 0,0）並點一下 */
-    fun tapAt(fx: Float, fy: Float) = enqueue("tap") { pointTo(fx, fy); click(); sleep(150); backToReel() }
+    /** 移到螢幕上的某一點（0～1，左上角是 0,0）點一下，再回中心點 */
+    fun tapAt(fx: Float, fy: Float) = enqueue("tap") { pointTo(fx, fy); click(); sleep(150); goHome() }
 
     /** 按「確定」 */
     fun ok() = tapAt(prefs.okXPct / 100f, prefs.okYPct / 100f)
@@ -90,11 +92,11 @@ class HidMouse(
     /** 只移過去不點（校正用） */
     fun pointAt(fx: Float, fy: Float) = enqueue("point") { pointTo(fx, fy) }
 
-    /** 游標歸位，不點擊 */
-    fun center() = enqueue("center") { homeX() }
+    /** 回到中心點，不點擊 */
+    fun center() = enqueue("center") { goHome() }
 
     /** 手動微調游標（設定時用） */
-    fun nudge(dx: Int, dy: Int) = enqueue("nudge") { moveSteps(dx, dy) }
+    fun nudge(dx: Int, dy: Int) = enqueue("nudge") { moveSlow(dx, dy, prefs.tapStep) }
 
     /** 回傳 null 表示已排進去；否則是錯誤原因 */
     private fun enqueue(name: String, block: () -> Unit): String? {
@@ -105,29 +107,26 @@ class HidMouse(
         return null
     }
 
-    private fun swipe(up: Boolean) {
-        val dist = prefs.dragDistance
+    private fun goHome() = pointTo(prefs.homeXPct / 100f, prefs.homeYPct / 100f)
+
+    /** 按下 → 往上／下拖 → 還在動的時候放開 */
+    private fun drag(up: Boolean, dist: Int, stepIn: Int) {
         val dir = if (up) -1 else 1
-        if (prefs.homeX) homeX()
-        // 按下 → 拖 → 放開
+        val step = stepIn.coerceIn(1, 127)
         report(1, 0, 0); sleep(40)
         var left = dist
         while (left > 0) {
-            val s = min(prefs.step, left)
+            val s = min(step, left)
             report(1, 0, dir * s)
-            sleep(prefs.stepDelayMs.toLong())
             left -= s
         }
-        sleep(15)
         release()
         sleep(120)
-        // 游標移回原本的高度（用一樣的速度，iPhone 的加速度才會一樣，不會越跑越偏）
-        moveSteps(0, -dir * dist)
     }
 
-    /** 推到左下角，再用慢速移到 (fx, fy) */
+    /** 推到左下角撞牆，再用慢速移到 (fx, fy) */
     private fun pointTo(fx: Float, fy: Float) {
-        repeat(maxOf(pushesX(), pushesY())) { report(0, -127, 127); sleep(4) }
+        repeat(maxOf(pushesX(), pushesY())) { report(0, -127, 127) }
         sleep(80)
         val dx = (fx.coerceIn(0f, 1f) * prefs.screenW).toInt()
         val dy = -((1f - fy.coerceIn(0f, 1f)) * prefs.screenH).toInt()
@@ -142,13 +141,7 @@ class HidMouse(
 
     /** 放開按鍵：送三次，避免藍牙丟包讓按鍵一直按著 */
     private fun release() {
-        repeat(3) { report(0, 0, 0); sleep(15) }
-    }
-
-    private fun backToReel() {
-        repeat(pushesY()) { report(0, 0, 127); sleep(4) }
-        sleep(60)
-        moveSteps(0, -prefs.reelFromBottom)
+        repeat(3) { report(0, 0, 0) }
     }
 
     private fun moveSlow(dx: Int, dy: Int, stepIn: Int) {
@@ -159,59 +152,14 @@ class HidMouse(
             val sx = rx.coerceIn(-step, step)
             val sy = ry.coerceIn(-step, step)
             report(0, sx, sy)
-            sleep(10)
             rx -= sx
             ry -= sy
         }
     }
 
-    private fun throwBallNow() {
-        // 用和「點寶可夢」同一套校正：寶貝球在畫面左右正中間、由上往下 ballYPct% 的地方
-        pointTo(0.5f, prefs.ballYPct / 100f)
-        // 按下 → 快速往上甩 → 放開
-        report(1, 0, 0); sleep(40)
-        var left = prefs.throwDistance
-        val step = prefs.throwStep.coerceIn(1, 127)
-        while (left > 0) {
-            val s = min(step, left)
-            report(1, 0, -s)
-            sleep(6)
-            left -= s
-        }
-        // 還在往上甩的時候就放開（球要靠放開瞬間的速度飛出去）；多送幾次確保 iPhone 收到
-        release()
-        sleep(150)
-        // 回到滑 Reels 的高度：先推到底再往上
-        repeat(pushesY()) { report(0, 0, 127); sleep(4) }
-        sleep(60)
-        moveSteps(0, -prefs.reelFromBottom)
-    }
-
-    /** 撞牆要推幾下：依校正數字推到 1.5 倍遠，保證一定撞到邊（追蹤速度慢時數字會很大） */
-    private fun pushesX() = ((maxOf(prefs.screenW, prefs.centerX) * 2) / 127 + 5).coerceIn(30, 400)
-    private fun pushesY() = ((maxOf(prefs.screenH, prefs.reelFromBottom, prefs.throwFromBottom) * 2) / 127 + 5).coerceIn(30, 400)
-
-    /** 先推到螢幕最左邊，再往右移到大約中間。只動左右，不碰上下兩邊（上緣會拉出通知／控制中心） */
-    private fun homeX() {
-        repeat(pushesX()) { report(0, -127, 0); sleep(4) }
-        sleep(60)
-        moveSteps(prefs.centerX, 0)
-    }
-
-    /** 不按鍵，用設定的速度慢慢移 */
-    private fun moveSteps(dx: Int, dy: Int) {
-        var rx = dx
-        var ry = dy
-        val step = prefs.step.coerceAtLeast(1)
-        while (rx != 0 || ry != 0) {
-            val sx = rx.coerceIn(-step, step)
-            val sy = ry.coerceIn(-step, step)
-            report(0, sx, sy)
-            sleep(prefs.stepDelayMs.toLong())
-            rx -= sx
-            ry -= sy
-        }
-    }
+    /** 撞牆要推幾下：依校正數字推到 2 倍遠，保證一定撞到邊 */
+    private fun pushesX() = ((prefs.screenW * 2) / 127 + 5).coerceIn(20, 400)
+    private fun pushesY() = ((prefs.screenH * 2) / 127 + 5).coerceIn(20, 400)
 
     /** 上一次送出的時間。藍牙滑鼠大約每 11 毫秒才能送一筆（QoS 設 11250µs），送太快 iPhone 會漏收，游標就會越跑越偏 */
     private var lastSent = 0L

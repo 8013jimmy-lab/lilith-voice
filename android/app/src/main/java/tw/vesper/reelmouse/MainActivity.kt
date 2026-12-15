@@ -28,7 +28,6 @@ class MainActivity : Activity() {
     private lateinit var logView: TextView
     private lateinit var prefs: Prefs
     private val fields = mutableMapOf<String, EditText>()
-    private lateinit var homeX: CheckBox
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,7 +107,7 @@ class MainActivity : Activity() {
         col.addView(row(
             button("⬆︎ 下一支") { withMouse { it.next() } },
             button("⬇︎ 上一支") { withMouse { it.prev() } },
-            button("游標歸位") { withMouse { it.center() } },
+            button("回中心點") { withMouse { it.center() } },
         ))
 
         col.addView(row(
@@ -122,7 +121,6 @@ class MainActivity : Activity() {
             button("移到中間") { withMouse { it.pointAt(0.5f, 0.5f) } },
             button("移到右上") { withMouse { it.pointAt(0.9f, 0.15f) } },
             button("移到左下") { withMouse { it.pointAt(0.1f, 0.85f) } },
-            button("移到寶貝球") { withMouse { it.pointAt(0.5f, prefs.ballYPct / 100f) } },
             button("移到確定") { withMouse { it.pointAt(prefs.okXPct / 100f, prefs.okYPct / 100f) } },
             button("移到 X") { withMouse { it.pointAt(prefs.closeXPct / 100f, prefs.closeYPct / 100f) } },
         ))
@@ -138,24 +136,17 @@ class MainActivity : Activity() {
         col.addView(header("4. 手勢設定"))
         col.addView(field("dragDistance", "往上／往下拖多遠", prefs.dragDistance))
         col.addView(field("step", "每一步移動多少（大＝快，最多 127）", prefs.step))
-        col.addView(field("stepDelayMs", "每一步間隔（毫秒）", prefs.stepDelayMs))
-        col.addView(field("centerX", "從左邊往右移多少到中間", prefs.centerX))
+        col.addView(field("homeXPct", "中心點：左右（%，左 0／右 100）", prefs.homeXPct))
+        col.addView(field("homeYPct", "中心點：上下（%，上 0／下 100）放在寶貝球上", prefs.homeYPct))
         col.addView(field("okXPct", "確定按鈕：左右（%，左 0／右 100）", prefs.okXPct))
         col.addView(field("okYPct", "確定按鈕：上下（%，上 0／下 100）", prefs.okYPct))
         col.addView(field("closeXPct", "X 按鈕：左右（%）", prefs.closeXPct))
         col.addView(field("closeYPct", "X 按鈕：上下（%）", prefs.closeYPct))
-        col.addView(field("ballYPct", "丟球：寶貝球高度（%，上 0／下 100）", prefs.ballYPct))
         col.addView(field("throwDistance", "丟球：往上甩多遠", prefs.throwDistance))
         col.addView(field("throwStep", "丟球：每一步多少（大＝球飛更遠，最多 127）", prefs.throwStep))
         col.addView(field("screenW", "校正：最左到最右要多少", prefs.screenW))
         col.addView(field("screenH", "校正：最底到最頂要多少", prefs.screenH))
         col.addView(field("tapStep", "點擊時每一步多少（小＝準）", prefs.tapStep))
-        col.addView(field("reelFromBottom", "丟完球：從最底往上移多少回到 Reels 高度", prefs.reelFromBottom))
-        homeX = CheckBox(this).apply {
-            text = "每次先把游標推到左邊再歸位（避開右上角控制中心）"
-            isChecked = prefs.homeX
-        }
-        col.addView(homeX)
         col.addView(button("儲存設定") { saveSettings() })
 
         col.addView(header("紀錄"))
@@ -209,20 +200,17 @@ class MainActivity : Activity() {
         fun v(k: String, def: Int) = fields[k]?.text?.toString()?.toIntOrNull()?.coerceAtLeast(1) ?: def
         prefs.dragDistance = v("dragDistance", prefs.dragDistance)
         prefs.step = v("step", prefs.step).coerceAtMost(127)
-        prefs.stepDelayMs = v("stepDelayMs", prefs.stepDelayMs)
-        prefs.centerX = v("centerX", prefs.centerX)
-        prefs.ballYPct = v("ballYPct", prefs.ballYPct).coerceIn(1, 99)
+        prefs.homeXPct = v("homeXPct", prefs.homeXPct).coerceIn(1, 99)
+        prefs.homeYPct = v("homeYPct", prefs.homeYPct).coerceIn(1, 99)
         prefs.okXPct = v("okXPct", prefs.okXPct).coerceIn(1, 99)
         prefs.okYPct = v("okYPct", prefs.okYPct).coerceIn(1, 99)
         prefs.closeXPct = v("closeXPct", prefs.closeXPct).coerceIn(1, 99)
         prefs.closeYPct = v("closeYPct", prefs.closeYPct).coerceIn(1, 99)
         prefs.throwDistance = v("throwDistance", prefs.throwDistance)
         prefs.throwStep = v("throwStep", prefs.throwStep).coerceAtMost(127)
-        prefs.reelFromBottom = v("reelFromBottom", prefs.reelFromBottom)
         prefs.screenW = v("screenW", prefs.screenW)
         prefs.screenH = v("screenH", prefs.screenH)
         prefs.tapStep = v("tapStep", prefs.tapStep).coerceAtMost(127)
-        prefs.homeX = homeX.isChecked
         toast("存好了")
     }
 
