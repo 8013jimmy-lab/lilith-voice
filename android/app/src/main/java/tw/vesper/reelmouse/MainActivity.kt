@@ -111,6 +111,10 @@ class MainActivity : Activity() {
             button("游標歸位") { withMouse { it.center() } },
         ))
 
+        col.addView(row(
+            button("🎯 丟球（寶可夢）") { withMouse { it.throwBall() } },
+        ))
+
         col.addView(header("3. 微調游標位置"))
         col.addView(row(
             button("←") { withMouse { it.nudge(-30, 0) } },
@@ -124,6 +128,10 @@ class MainActivity : Activity() {
         col.addView(field("step", "每一步移動多少（大＝快）", prefs.step))
         col.addView(field("stepDelayMs", "每一步間隔（毫秒）", prefs.stepDelayMs))
         col.addView(field("centerX", "從左邊往右移多少到中間", prefs.centerX))
+        col.addView(field("throwFromBottom", "丟球：從最底往上移多少到寶貝球", prefs.throwFromBottom))
+        col.addView(field("throwDistance", "丟球：往上甩多遠", prefs.throwDistance))
+        col.addView(field("throwStep", "丟球：每一步多少（大＝球飛更遠）", prefs.throwStep))
+        col.addView(field("reelFromBottom", "丟完球：從最底往上移多少回到 Reels 高度", prefs.reelFromBottom))
         homeX = CheckBox(this).apply {
             text = "每次先把游標推到左邊再歸位（避開右上角控制中心）"
             isChecked = prefs.homeX
@@ -184,6 +192,10 @@ class MainActivity : Activity() {
         prefs.step = v("step", prefs.step).coerceAtMost(127)
         prefs.stepDelayMs = v("stepDelayMs", prefs.stepDelayMs)
         prefs.centerX = v("centerX", prefs.centerX)
+        prefs.throwFromBottom = v("throwFromBottom", prefs.throwFromBottom)
+        prefs.throwDistance = v("throwDistance", prefs.throwDistance)
+        prefs.throwStep = v("throwStep", prefs.throwStep).coerceAtMost(127)
+        prefs.reelFromBottom = v("reelFromBottom", prefs.reelFromBottom)
         prefs.homeX = homeX.isChecked
         toast("存好了")
     }

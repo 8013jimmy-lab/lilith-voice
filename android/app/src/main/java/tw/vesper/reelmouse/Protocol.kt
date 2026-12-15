@@ -10,6 +10,7 @@ import java.util.UUID
  *   "next"   下一支（按住往上拖）
  *   "prev"   上一支（按住往下拖）
  *   "center" 游標歸位（不點擊）
+ *   "throw"  寶可夢丟球（游標到底部中間的寶貝球，按住快速往上甩）
  * 結果：STATUS 特徵值（可讀、可訂閱）會變成 "ok:next"、"err:沒有連上 iPhone" 這類文字。
  */
 object Protocol {

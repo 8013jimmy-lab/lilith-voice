@@ -71,6 +71,7 @@ class MouseService : Service() {
             "next", "下一支" -> mouse.next()
             "prev", "previous", "上一支" -> mouse.prev()
             "center", "home" -> mouse.center()
+            "throw", "丟球" -> mouse.throwBall()
             else -> "不認得的指令：$cmd"
         }
         val result = if (err == null) "ok:$cmd" else "err:$err"

@@ -34,6 +34,27 @@ class Prefs(context: Context) {
         get() = sp.getInt("centerX", 180)
         set(v) = sp.edit().putInt("centerX", v).apply()
 
+    // ───── 寶可夢丟球 ─────
+    /** 丟球前把游標推到最底，再往上移多少到寶貝球 */
+    var throwFromBottom: Int
+        get() = sp.getInt("throwFromBottom", 60)
+        set(v) = sp.edit().putInt("throwFromBottom", v).apply()
+
+    /** 丟球往上甩多遠 */
+    var throwDistance: Int
+        get() = sp.getInt("throwDistance", 260)
+        set(v) = sp.edit().putInt("throwDistance", v).apply()
+
+    /** 丟球每一步移動多少（越大越快，球飛越遠） */
+    var throwStep: Int
+        get() = sp.getInt("throwStep", 40)
+        set(v) = sp.edit().putInt("throwStep", v).apply()
+
+    /** 丟完球，游標從底部往上移多少回到滑 Reels 的高度 */
+    var reelFromBottom: Int
+        get() = sp.getInt("reelFromBottom", 400)
+        set(v) = sp.edit().putInt("reelFromBottom", v).apply()
+
     /** 最後連過的 iPhone（藍牙位址），開 App 時自動重連 */
     var hostAddress: String?
         get() = sp.getString("host", null)

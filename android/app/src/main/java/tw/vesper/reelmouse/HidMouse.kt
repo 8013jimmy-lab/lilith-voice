@@ -75,6 +75,9 @@ class HidMouse(
     /** 上一支：按住往下拖 */
     fun prev() = enqueue("prev") { swipe(up = false) }
 
+    /** 寶可夢：游標到寶貝球（畫面底部中間），按住快速往上甩 */
+    fun throwBall() = enqueue("throw") { throwBallNow() }
+
     /** 游標歸位，不點擊 */
     fun center() = enqueue("center") { homeX() }
 
@@ -108,6 +111,31 @@ class HidMouse(
         sleep(120)
         // 游標移回原本的高度（用一樣的速度，iPhone 的加速度才會一樣，不會越跑越偏）
         moveSteps(0, -dir * dist)
+    }
+
+    private fun throwBallNow() {
+        if (prefs.homeX) homeX()
+        // 推到最底（底部不會拉出控制中心），再往上移到寶貝球
+        repeat(30) { report(0, 0, 127); sleep(4) }
+        sleep(60)
+        moveSteps(0, -prefs.throwFromBottom)
+        sleep(80)
+        // 按下 → 快速往上甩 → 放開
+        report(1, 0, 0); sleep(40)
+        var left = prefs.throwDistance
+        val step = prefs.throwStep.coerceIn(1, 127)
+        while (left > 0) {
+            val s = min(step, left)
+            report(1, 0, -s)
+            sleep(6)
+            left -= s
+        }
+        report(0, 0, 0)
+        sleep(150)
+        // 回到滑 Reels 的高度：先推到底再往上
+        repeat(30) { report(0, 0, 127); sleep(4) }
+        sleep(60)
+        moveSteps(0, -prefs.reelFromBottom)
     }
 
     /** 先推到螢幕最左邊，再往右移到大約中間。只動左右，不碰上下兩邊（上緣會拉出通知／控制中心） */
