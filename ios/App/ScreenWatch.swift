@@ -1,6 +1,7 @@
 // Vesper 陪看：讀螢幕廣播擴充存的最近幾張畫面和影片聲音，他問的時候才送去給她看
 // 需要：App Groups（和 Broadcast 擴充同一組）、Info.plist 的 NSSpeechRecognitionUsageDescription
 import AppIntents
+import Combine
 import ReplayKit
 import Speech
 import SwiftUI
