@@ -188,8 +188,8 @@ class HidMouse(
     }
 
     /** 撞牆要推幾下：依校正數字推到 1.5 倍遠，保證一定撞到邊（追蹤速度慢時數字會很大） */
-    private fun pushesX() = ((maxOf(prefs.screenW, prefs.centerX) * 3 / 2) / 127 + 5).coerceIn(30, 400)
-    private fun pushesY() = ((maxOf(prefs.screenH, prefs.reelFromBottom, prefs.throwFromBottom) * 3 / 2) / 127 + 5).coerceIn(30, 400)
+    private fun pushesX() = ((maxOf(prefs.screenW, prefs.centerX) * 2) / 127 + 5).coerceIn(30, 400)
+    private fun pushesY() = ((maxOf(prefs.screenH, prefs.reelFromBottom, prefs.throwFromBottom) * 2) / 127 + 5).coerceIn(30, 400)
 
     /** 先推到螢幕最左邊，再往右移到大約中間。只動左右，不碰上下兩邊（上緣會拉出通知／控制中心） */
     private fun homeX() {
@@ -213,9 +213,15 @@ class HidMouse(
         }
     }
 
+    /** 上一次送出的時間。藍牙滑鼠大約每 11 毫秒才能送一筆（QoS 設 11250µs），送太快 iPhone 會漏收，游標就會越跑越偏 */
+    private var lastSent = 0L
+
     private fun report(buttons: Int, dx: Int, dy: Int) {
         val h = hid ?: return
         val d = host ?: return
+        val wait = 12 - (System.currentTimeMillis() - lastSent)
+        if (wait > 0) sleep(wait)
+        lastSent = System.currentTimeMillis()
         val x = dx.coerceIn(-127, 127).toByte()
         val y = dy.coerceIn(-127, 127).toByte()
         // 藍牙忙的時候 sendReport 會回 false（報告被丟掉）；重試幾次，免得「放開」沒送到、球一直黏在手上
