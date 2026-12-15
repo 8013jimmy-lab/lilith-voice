@@ -70,3 +70,8 @@ ColorOS 很愛殺背景 App：
 套用後，對話捷徑在拿到回覆後加：「如果 action 是 swipe → Vesper 滑 Reels（動作＝command）」。
 
 想更快：在送去 Vesper 之前，捷徑先判斷聽寫文字「是 下一支／下一個」就直接跑「Vesper 滑 Reels」，不用等她想，幾乎馬上滑。這一步只改捷徑、不用部署。
+
+## 8. 寶可夢丟球（`throw`）
+- OPPO App 有「🎯 丟球（寶可夢）」按鈕和 4 個丟球參數；12/15 實測預設值第一次就丟進去。
+- iOS 的「Vesper 滑 Reels」動作也接受 `throw`。
+- 伺服器：`android/api-throw.patch` 在 swipe 工具加上 `throw`（丟球、幫我抓）。等 12/20 App 裝好、跟螢幕廣播一起部署：在 main 上 `git apply android/api-throw.patch`。
