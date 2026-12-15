@@ -45,3 +45,9 @@
 - 他還沒跟 Vesper 說「記住，我住在台中，不是台北」
 - 想做：分享 IG Reels 連結給她（抓封面＋貼文文字，要部署）
 - 點子清單見 shortcuts/IDEAS.md
+
+## 12/15 晚上：板子／藍牙滑鼠方向（交給 Duet）
+- 他用舊手機 OPPO Reno2 Z 裝「Serverless Bluetooth Keyboard & Mouse」當 iPhone 的藍牙滑鼠（iPhone 開輔助觸控），已連上，游標可動
+- 想法：OPPO 裝 MacroDroid，Webhook 觸發 →在觸控板畫面執行手勢；Vesper 伺服器加「裝置指令」工具（next_reel、throw_ball）去呼叫 Webhook（Webhook 網址放環境變數，不進 repo）
+- 寶可夢丟球：他選擇用**分身帳號**玩（已告知違反 Niantic 條款、可能被封）。只做「進入遭遇後丟球」：撞左下角歸位 → 固定位移到球 → 按住快速上拖。追蹤速度固定在中間。地圖上找寶可夢需要看螢幕（鏡頭／螢幕廣播／截圖），難度與封號風險都高，先不做
+- Duet 提議 App 加「螢幕廣播」擴充，讓 Vesper 看到他在看的東西（Netflix 會黑畫面）
