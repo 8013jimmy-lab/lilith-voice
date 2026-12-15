@@ -172,6 +172,16 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
       actions[i] = { type: "open", kind: "music", title: a.query, query: a.query,
         url: id ? `https://music.youtube.com/watch?v=${id}` : `https://music.youtube.com/search?q=${encodeURIComponent(a.query || "")}` };
     }
+    // Netflix / YouTube：模型沒給網址時，從搜尋結果撿
+    const nfFound = [];
+    for (const b of blocks) if (b.type === "web_search_tool_result" && Array.isArray(b.content)) for (const x of b.content) {
+      const m = String(x.url || "").match(/netflix\.com\/(?:[a-z-]+\/)?title\/(\d+)/); if (m) nfFound.push(m[1]);
+    }
+    for (const a of actions) {
+      if (a.kind !== "app" || !a.query) continue;
+      if (a.app === "netflix" && !/\/watch\//.test(a.url) && nfFound[0]) a.url = `https://www.netflix.com/watch/${nfFound[0]}`;
+      if (a.app === "youtube" && !/watch\?v=/.test(a.url) && found[0]) a.url = `https://www.youtube.com/watch?v=${found[0]}`;
+    }
     const searched = blocks.some((b) => b.type === "server_tool_use");
     if (!reply && !actions.length) throw new Error(`Claude 沒有回覆（${d.stop_reason || "?"}：${blocks.map((b) => b.type).join(",") || "空"}）`);
     return { text: reply, actions, links: searched ? links : [], searched };
@@ -278,12 +288,13 @@ const ACTION_TOOLS = [
   },
   {
     name: "app",
-    description: "Open an app on the user's iPhone, optionally at a search or profile. Use it when he asks to open one of these apps (開寶可夢、開 Netflix、打開 IG、開創課…), or to find a show on Netflix / a video on YouTube. If he asks you to recommend a show, pick one specific title yourself and pass it as query. Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) for it right now.",
+    description: "Open an app on the user's iPhone, optionally at a search or profile. Use it when he asks to open one of these apps (開寶可夢、開 Netflix、打開 IG、開創課…), or to play a show on Netflix / a video on YouTube (pass url so it starts playing). If he asks you to recommend a show, pick one specific title yourself and pass it as query. Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) for it right now.",
     input_schema: {
       type: "object",
       properties: {
         app: { type: "string", enum: ["pokemongo", "tronclass", "netflix", "instagram", "threads", "messenger", "youtube", "youtube_music", "line", "discord"], description: "pokemongo = Pokémon GO; tronclass = TronClass 創課 (school courses)" },
         query: { type: "string", description: "Optional. Netflix/YouTube/YouTube Music: what to search (title in its original language). Instagram/Threads: a username to open (without @). Leave empty to just open the app." },
+        url: { type: "string", description: "Optional. To START PLAYING directly: for Netflix the show's netflix.com/title/<number> page, for YouTube a youtube.com/watch?v=... URL. Find it with ONE web_search first (e.g. 'Friends Netflix' / '<video> YouTube'), unless it is already listed under 【已經找過連結的】." },
       },
       required: ["app"],
     },
@@ -298,6 +309,7 @@ const ACTION_TOOLS = [
     },
   },
 ];
+const ytIdOf = (u) => (String(u || "").match(/(?:youtube\.com\/watch\?(?:.*&)?v=|youtu\.be\/)([\w-]{11})/) || [])[1];
 // 網站和地圖都轉成捷徑能直接打開的網址（action=open, url=...）
 function toOpen(a) {
   if (a.type === "website") return { type: "open", kind: "website", title: a.title || a.url, url: a.url };
@@ -322,8 +334,13 @@ function toOpen(a) {
       discord: "discord://",
     };
     const title = a.query ? `${label}（${a.query}）` : label;
+    // 找到節目／影片編號就直接播
+    const nfId = (String(a.url || "").match(/netflix\.com\/(?:[a-z-]+\/)?(?:title|watch)\/(\d+)/) || [])[1];
+    if (a.app === "netflix" && nfId) return { type: "open", kind: "app", app: a.app, query: a.query, title, url: `https://www.netflix.com/watch/${nfId}` };
+    const vid = ytIdOf(a.url);
+    if (a.app === "youtube" && vid) return { type: "open", kind: "app", app: a.app, query: a.query, title, url: `https://www.youtube.com/watch?v=${vid}` };
     // 有網址的直接走捷徑原本的「open」；寶可夢、創課沒有公開網址，交給捷徑的「打開 App」
-    if (urls[a.app]) return { type: "open", kind: "app", title, url: urls[a.app] };
+    if (urls[a.app]) return { type: "open", kind: "app", app: a.app, query: a.query, title, url: urls[a.app] };
     return { type: "app", app: a.app, title };
   }
   return a;
@@ -481,10 +498,10 @@ async function chat(text, opts = {}) {
   const liked = ((await store().get("songs", { type: "json" })) || []).slice(-30).map((x) => [x.title, x.author].filter(Boolean).join(" / ")).filter(Boolean);
   // 找過的歌記起來：下次直接放，不用再 web_search（比較快）
   const known = [
-    ...((await store().get("songcache", { type: "json" })) || []).slice(-80).map((x) => `${x.q}：https://www.youtube.com/watch?v=${x.id}`),
+    ...((await store().get("songcache", { type: "json" })) || []).slice(-80).map((x) => `${x.q}：${x.url || "https://www.youtube.com/watch?v=" + x.id}`),
     ...((await store().get("songs", { type: "json" })) || []).filter((x) => x.id && x.title).slice(-40).map((x) => `${[x.title, x.author].filter(Boolean).join(" / ")}：https://www.youtube.com/watch?v=${x.id}`),
   ];
-  const knownRule = known.length ? `\n\n【已經找過連結的歌】\n${known.join("\n")}\n他要放的歌在這裡面時，直接呼叫 music 工具並把這個網址當 video_url，不要再 web_search。` : "";
+  const knownRule = known.length ? `\n\n【已經找過連結的】\n${known.join("\n")}\n他要放的歌、要看的 Netflix 節目或 YouTube 影片在這裡面時，直接用這個網址（歌：music 工具的 video_url；Netflix／YouTube：app 工具的 url），不要再 web_search。` : "";
   const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n他要你放歌、推薦歌或說「放我喜歡的」時，以這些為口味參考。` : "";
   // 捷徑從手機帶來的今天／明天行事曆（Duet 也會把事情放進行事曆）
   const ctxRule = ctx ? (EN
@@ -525,7 +542,7 @@ ${didRule}`;
         const mems = rich.actions.filter((a) => a.type === "remember" && a.fact);
         if (mems.length) await saveMemory(mems);
         rich.actions = rich.actions.filter((a) => a.type !== "remember");
-        const hits = rich.actions.filter((a) => a.kind === "music" && /watch\?v=/.test(a.url || "") && a.query);
+        const hits = rich.actions.filter((a) => a.query && (a.kind === "music" || a.app === "youtube" || a.app === "netflix") && /watch\?v=|netflix\.com\/watch\//.test(a.url || ""));
         if (hits.length) await saveSongCache(hits).catch(() => {});
         extra = { actions: rich.actions, links: rich.links };
         if (!reply && mems.length) reply = EN ? "Mm, I'll remember that." : "嗯，我記住了。";
@@ -627,11 +644,12 @@ async function saveSongCache(hits) {
   const arr = (await store().get("songcache", { type: "json" })) || [];
   for (const h of hits) {
     const id = (h.url.match(/v=([\w-]{11})/) || [])[1];
-    if (!id) continue;
-    const q = String(h.query).trim().slice(0, 60);
+    const nf = (h.url.match(/netflix\.com\/watch\/(\d+)/) || [])[1];
+    if (!id && !nf) continue;
+    const q = (h.app === "netflix" ? "Netflix：" : h.app === "youtube" ? "YouTube：" : "") + String(h.query).trim().slice(0, 60);
     const i = arr.findIndex((x) => x.q.toLowerCase() === q.toLowerCase());
     if (i >= 0) arr.splice(i, 1);
-    arr.push({ q, id });
+    arr.push(nf ? { q, url: `https://www.netflix.com/title/${nf}` } : { q, id });
   }
   await store().setJSON("songcache", arr.slice(-150));
 }
