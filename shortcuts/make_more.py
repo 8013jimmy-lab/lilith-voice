@@ -110,3 +110,16 @@ if __name__ == "__main__":
         with open(os.path.join(d, f"{name}-unsigned.shortcut"), "wb") as f:
             plistlib.dump(wf, f, fmt=plistlib.FMT_BINARY)
         print("ok", name, len(wf["WFWorkflowActions"]))
+
+
+def view_self():
+    """「Vesper 記得什麼」：顯示她的個性筆記和關於你的記憶"""
+    A = []; pw(A)
+    c = U()
+    A.append(act("is.workflow.actions.downloadurl", UUID=c, WFHTTPMethod="GET",
+                 WFURL=tok(f"{SITE}/api/self?pw=", var("密碼"))))
+    txt = U()
+    A.append(act("is.workflow.actions.getvalueforkey", UUID=txt, WFInput=att(out(c, "Contents of URL")),
+                 WFDictionaryKey="text", WFGetDictionaryValueType="Value"))
+    A.append(act("is.workflow.actions.showresult", Text=tok(out(txt, "Dictionary Value"))))
+    return wrap(A)

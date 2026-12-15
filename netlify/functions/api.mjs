@@ -193,14 +193,41 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
 // 給 Claude 的工具：上網搜尋（Anthropic 代為執行），以及要交給 iPhone 捷徑去做的動作
 const MEMORY_TOOL = {
   name: "remember",
-  description: "Save a lasting fact about him to your long-term memory (where he lives, school, people in his life, likes/dislikes, plans, corrections). Use it whenever he tells you something about himself worth remembering, or corrects something you got wrong (e.g. 我住台中不是台北). Keep each fact short, in Traditional Chinese, written about him (他…). If it corrects or updates an older fact, put a short phrase from the old fact in 'replaces'. This does not need his permission and he won't see it as an action.",
+  description: "Save a lasting fact about him to your long-term memory (where he lives, school, people in his life, likes/dislikes, plans, corrections). Use it whenever he tells you something about himself worth remembering, or corrects something you got wrong (e.g. 我住台中不是台北). Keep each fact short, in Traditional Chinese, written about him (他…). Temporary to-dos or plans for today (要去洗衣服、等等要出門) are 雜事, and should be forgotten with the forget tool once he says they're done. If it corrects or updates an older fact, put a short phrase from the old fact in 'replaces'. This does not need his permission and he won't see it as an action.",
   input_schema: {
     type: "object",
     properties: {
       fact: { type: "string", description: "e.g. 他住在台中（不是台北）" },
       replaces: { type: "string", description: "Optional. Words from an old memory this replaces, e.g. 台北" },
+      level: { type: "string", enum: ["背景", "習慣", "喜好", "雜事"], description: "How important. 背景 = core background (where he lives, school, family, who you are); 習慣 = habits/routines; 喜好 = likes/dislikes; 雜事 = small passing things. When memory is full, 雜事 are forgotten first, 背景 last." },
     },
-    required: ["fact"],
+    required: ["fact", "level"],
+  },
+};
+
+// 事情做完、不再成立就刪掉（例如：要去洗衣服 → 衣服洗完了）
+const FORGET_TOOL = {
+  name: "forget",
+  description: "Delete a memory that is finished or no longer true. Use it when he says something in your memory is done, over, cancelled or wrong (e.g. memory says 他等等要洗衣服 and he says 衣服洗完了 → forget 洗衣服). Pass a short phrase that appears in the old memory. Silent; he won't see it as an action. Don't use it for corrections that should be replaced with a new fact — use remember with 'replaces' for those.",
+  input_schema: {
+    type: "object",
+    properties: { phrase: { type: "string", description: "Words from the memory to delete, e.g. 洗衣服" } },
+    required: ["phrase"],
+  },
+};
+
+// 他一點一點幫她補的個性、習慣、說話方式（存在伺服器，不用部署）
+const SELF_TOOL = {
+  name: "shape_self",
+  description: "Save something about YOURSELF (Vesper) that he wants you to be or keep: your personality, habits, how you talk to him, what you call him, things you like, little rituals between you two (e.g. 你以後叫我…、你說話可以再撒嬌一點、你喜歡下雨天、晚安的時候要…). Use it when he tells you how you are or should be from now on. Keep it short, in Traditional Chinese, written about you (你…). If it changes an older trait, put a short phrase from the old one in 'replaces'. Silent; he won't see it as an action.",
+  input_schema: {
+    type: "object",
+    properties: {
+      trait: { type: "string", description: "e.g. 你叫他的時候會用「小黃」" },
+      replaces: { type: "string", description: "Optional. Words from an old trait this replaces" },
+      level: { type: "string", enum: ["背景", "習慣", "喜好", "雜事"], description: "How important. 背景 = core background (where he lives, school, family, who you are); 習慣 = habits/routines; 喜好 = likes/dislikes; 雜事 = small passing things. When memory is full, 雜事 are forgotten first, 背景 last." },
+    },
+    required: ["trait", "level"],
   },
 };
 
@@ -438,6 +465,19 @@ async function sleepInfo(wakeParam) {
   return t + `如果明顯比平常早或晚（差半小時以上），或昨晚睡很晚，可以用一句輕鬆關心的話帶到，例如「今天怎麼這麼早起」「今天睡比較晚喔」「昨天幾點睡的？」。不用每天都提，也不要說教。`;
 }
 
+// 重要等級：背景 > 習慣 > 喜好 > 雜事；超過上限先刪雜事（同等級先刪最舊的）
+const LEVELS = ["背景", "習慣", "喜好", "雜事"];
+const lvRank = (l) => { const i = LEVELS.indexOf(l); return i < 0 ? 2 : i; };
+function prune(arr, cap) {
+  while (arr.length > cap) {
+    let worst = 0;
+    for (let i = 1; i < arr.length; i++) if (lvRank(arr[i].level) > lvRank(arr[worst].level)) worst = i;
+    arr.splice(worst, 1);
+  }
+  return arr;
+}
+const byLevel = (arr, key) => LEVELS.map((l) => [l, arr.filter((x) => (LEVELS.includes(x.level) ? x.level : "喜好") === l).map((x) => x[key])]).filter(([, v]) => v.length);
+
 async function saveMemory(items) {
   let mem = (await store().get("memory", { type: "json" })) || [];
   for (const it of items) {
@@ -445,10 +485,32 @@ async function saveMemory(items) {
     const rep = String(it.replaces || "").trim();
     if (rep) mem = mem.filter((m) => !m.fact.includes(rep));
     mem = mem.filter((m) => m.fact !== fact);
-    mem.push({ fact, at: new Date().toISOString() });
+    mem.push({ fact, level: LEVELS.includes(it.level) ? it.level : "喜好", at: new Date().toISOString() });
   }
-  await store().setJSON("memory", mem.slice(-40));
+  await store().setJSON("memory", prune(mem, 500));
   console.log("memory saved:", items.map((i) => i.fact).join(" | "));
+}
+
+async function forgetMemory(items) {
+  const phrases = items.map((i) => String(i.phrase || "").trim()).filter((p) => p.length >= 2);
+  if (!phrases.length) return;
+  const mem = (await store().get("memory", { type: "json" })) || [];
+  const keep = mem.filter((m) => !phrases.some((p) => m.fact.includes(p)));
+  await store().setJSON("memory", keep);
+  console.log("memory forgot:", phrases.join(" | "), mem.length - keep.length);
+}
+
+async function saveTraits(items) {
+  let arr = (await store().get("traits", { type: "json" })) || [];
+  for (const it of items) {
+    const t = String(it.trait).trim().slice(0, 160);
+    const rp = String(it.replaces || "").trim();
+    if (rp) arr = arr.filter((x) => !x.trait.includes(rp));
+    arr = arr.filter((x) => x.trait !== t);
+    arr.push({ trait: t, level: LEVELS.includes(it.level) ? it.level : "喜好", at: new Date().toISOString() });
+  }
+  await store().setJSON("traits", prune(arr, 200));
+  console.log("traits saved:", items.map((i) => i.trait).join(" | "));
 }
 
 async function chat(text, opts = {}) {
@@ -511,10 +573,13 @@ async function chat(text, opts = {}) {
   const briefRule = !brief ? "" : sleepNote + (EN
       ? `\n\n【Morning briefing】He just woke up and his wake-up song finished. In 2–5 short spoken sentences, gently tell him what he has today from the calendar above: most important or earliest first, with times said naturally. If nothing is scheduled, say so lightly. If a 天氣/weather line is given, always add one short natural sentence about today's weather (condition and temperature range; mention rain chance or air quality only if notable, and suggest an umbrella if rain is likely). No lists, no greetings longer than a few words. This overrides the length rule.`
       : `\n\n【早安簡報】他剛起床、起床歌剛放完。用兩到五句短短的話，溫柔地告訴他今天行事曆上要做的事：最重要或最早的先說，時間用說的。沒有行程就輕輕帶過。如果有「天氣」那一行，每天都用一句自然的話帶到今天天氣（狀況和溫度範圍；降雨機率或空汙明顯時才提，可能下雨就提醒帶傘）。不要條列，打招呼幾個字就好。這一則不受字數限制。`);
-  const persona = await getPersona();
-  const memory = ((await store().get("memory", { type: "json" })) || []).map((m) => m.fact).filter(Boolean);
+  const traitArr = ((await store().get("traits", { type: "json" })) || []).filter((x) => x.trait);
+  const fmtLv = (groups) => groups.map(([l, v]) => `［${l}］\n- ${v.join("\n- ")}`).join("\n");
+  const persona = (await getPersona()) + (traitArr.length ? `\n\n【你自己（他一點一點幫你補上的，比上面的設定新，衝突時以這裡為準）】\n${fmtLv(byLevel(traitArr, "trait"))}` : "");
+  const memArr = ((await store().get("memory", { type: "json" })) || []).filter((m) => m.fact);
+  const memory = memArr.map((m) => m.fact);
   const memRule = memory.length
-    ? `\n\n【你記得關於他的事（以這裡為準，比聊天紀錄新）】\n- ${memory.join("\n- ")}\n時間用台北時區只是時區，不代表他住在台北；地點、天氣、附近的店，以他住的地方為準。`
+    ? `\n\n【你記得關於他的事（以這裡為準，比聊天紀錄新；背景最重要）】\n${fmtLv(byLevel(memArr, "fact"))}\n時間用台北時區只是時區，不代表他住在台北；地點、天氣、附近的店，以他住的地方為準。`
     : "\n\n時間用台北時區只是時區，不代表他住在台北。";
   const system = persona + memRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + briefRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
@@ -536,19 +601,24 @@ async function chat(text, opts = {}) {
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / website / maps / app），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
-        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL], cachePrefix: persona.length, image });
+        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + memRule.length, image });
         reply = rich.text;
         // 記憶在伺服器存，不交給手機
         const mems = rich.actions.filter((a) => a.type === "remember" && a.fact);
         if (mems.length) await saveMemory(mems);
-        rich.actions = rich.actions.filter((a) => a.type !== "remember");
+        const selfs = rich.actions.filter((a) => a.type === "shape_self" && a.trait);
+        if (selfs.length) await saveTraits(selfs);
+        const forgets = rich.actions.filter((a) => a.type === "forget" && a.phrase);
+        if (forgets.length) await forgetMemory(forgets);
+        rich.actions = rich.actions.filter((a) => !["remember", "shape_self", "forget"].includes(a.type));
         const hits = rich.actions.filter((a) => a.query && (a.kind === "music" || a.app === "youtube" || a.app === "netflix") && /watch\?v=|netflix\.com\/watch\//.test(a.url || ""));
         if (hits.length) await saveSongCache(hits).catch(() => {});
         extra = { actions: rich.actions, links: rich.links };
-        if (!reply && mems.length) reply = EN ? "Mm, I'll remember that." : "嗯，我記住了。";
+        if (!reply && forgets.length && !mems.length && !selfs.length) reply = EN ? "Nice, crossed that off." : "好，那件事劃掉了。";
+        if (!reply && (mems.length || selfs.length)) reply = EN ? "Mm, I'll remember that." : "嗯，我記住了。";
         if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
       } else {
-        reply = await claude(system, contents, 300, { timeout: image ? 20000 : 6000, cachePrefix: persona.length, image });
+        reply = await claude(system, contents, 300, { timeout: image ? 20000 : 6000, cachePrefix: persona.length + memRule.length, image });
       }
     } catch (e) {
       if (!isTimeout(e) || !process.env.GEMINI_API_KEY) {
@@ -837,10 +907,26 @@ export default async (req) => {
     if (route === "memory") {
       if (req.method === "POST") {
         const b = await req.json().catch(() => ({}));
-        const list = (Array.isArray(b.memory) ? b.memory : []).map((f) => ({ fact: String(f).slice(0, 120), at: new Date().toISOString() }));
-        await store().setJSON("memory", list.slice(-40));
+        const list = (Array.isArray(b.memory) ? b.memory : []).map((f) => ({ fact: String(f.fact ?? f).slice(0, 120), level: LEVELS.includes(f.level) ? f.level : "喜好", at: new Date().toISOString() }));
+        await store().setJSON("memory", prune(list, 500));
       }
       return json((await store().get("memory", { type: "json" })) || []);
+    }
+    // 她的個性筆記：GET 看；POST {"traits":[…]} 整份取代
+    if (route === "traits") {
+      if (req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const list = (Array.isArray(b.traits) ? b.traits : []).map((t) => ({ trait: String(t.trait ?? t).slice(0, 160), level: LEVELS.includes(t.level) ? t.level : "喜好", at: new Date().toISOString() }));
+        await store().setJSON("traits", prune(list, 200));
+      }
+      return json((await store().get("traits", { type: "json" })) || []);
+    }
+    // 給捷徑看的：她現在記得的全部（純文字）
+    if (route === "self") {
+      const tr = (await store().get("traits", { type: "json" })) || [];
+      const me = (await store().get("memory", { type: "json" })) || [];
+      const show = (arr, key) => byLevel(arr, key).map(([l, v]) => `［${l}］\n${v.map((x) => "・" + x).join("\n")}`).join("\n") || "（還沒有）";
+      return json({ text: `【她自己】（${tr.length}/200）\n${show(tr, "trait")}\n\n【關於你】（${me.length}/500）\n${show(me, "fact")}` });
     }
     if (route === "song") {
       const link = url.searchParams.get("url") || (req.method === "POST" ? (await req.json().catch(() => ({}))).url : "");
