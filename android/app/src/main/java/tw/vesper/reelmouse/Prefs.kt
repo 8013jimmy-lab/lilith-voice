@@ -5,18 +5,19 @@ import android.content.Context
 /**
  * 手勢設定。單位是「滑鼠的移動量」，不是 iPhone 的像素：
  * iPhone 的輔助觸控會加速度，所以實際距離要在手機上試出來。
+ * 預設值是 12/15 在他的 iPhone 17 Pro 上調好的（輔助觸控「軌跡敏感度」約 3 成，不要再動那個滑桿）。
  */
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("mouse", Context.MODE_PRIVATE)
 
     /** 拖曳總距離（往上滑一支要拖多遠） */
     var dragDistance: Int
-        get() = sp.getInt("dragDistance", 300)
+        get() = sp.getInt("dragDistance", 2000)
         set(v) = sp.edit().putInt("dragDistance", v).apply()
 
     /** 每一步移動多少（越大越快、越像甩） */
     var step: Int
-        get() = sp.getInt("step", 15)
+        get() = sp.getInt("step", 50)
         set(v) = sp.edit().putInt("step", v).apply()
 
     /** 每一步之間隔幾毫秒 */
@@ -31,7 +32,7 @@ class Prefs(context: Context) {
 
     /** 從左邊往右移多少，到大約畫面中間 */
     var centerX: Int
-        get() = sp.getInt("centerX", 180)
+        get() = sp.getInt("centerX", 1475)
         set(v) = sp.edit().putInt("centerX", v).apply()
 
     // ───── 寶可夢丟球 ─────
@@ -47,28 +48,28 @@ class Prefs(context: Context) {
 
     /** 丟球往上甩多遠 */
     var throwDistance: Int
-        get() = sp.getInt("throwDistance", 260)
+        get() = sp.getInt("throwDistance", 3000)
         set(v) = sp.edit().putInt("throwDistance", v).apply()
 
     /** 丟球每一步移動多少（越大越快，球飛越遠） */
     var throwStep: Int
-        get() = sp.getInt("throwStep", 40)
+        get() = sp.getInt("throwStep", 127)
         set(v) = sp.edit().putInt("throwStep", v).apply()
 
     /** 丟完球，游標從底部往上移多少回到滑 Reels 的高度 */
     var reelFromBottom: Int
-        get() = sp.getInt("reelFromBottom", 400)
+        get() = sp.getInt("reelFromBottom", 3250)
         set(v) = sp.edit().putInt("reelFromBottom", v).apply()
 
     // ───── 點螢幕上某個位置（寶可夢地圖） ─────
     /** 游標從最左移到最右要多少滑鼠單位（校正用） */
     var screenW: Int
-        get() = sp.getInt("screenW", 400)
+        get() = sp.getInt("screenW", 2950)
         set(v) = sp.edit().putInt("screenW", v).apply()
 
     /** 游標從最底移到最頂要多少滑鼠單位（校正用） */
     var screenH: Int
-        get() = sp.getInt("screenH", 860)
+        get() = sp.getInt("screenH", 6500)
         set(v) = sp.edit().putInt("screenH", v).apply()
 
     /** 點擊時游標每一步移多少（小＝慢但準，iPhone 的加速度影響較小） */
