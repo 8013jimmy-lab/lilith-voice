@@ -486,8 +486,8 @@ async function chat(text, opts = {}) {
       : `\n\n【他的行事曆（手機提供，台北時間）】\n${ctx}\n他問要做什麼、或跟這些有關時參考；沒列出的事不要編。`) : "";
   const sleepNote = brief ? await sleepInfo(opts.wake) : "";
   const briefRule = !brief ? "" : sleepNote + (EN
-      ? `\n\n【Morning briefing】He just woke up and his wake-up song finished. In 2–4 short spoken sentences, gently tell him what he has today from the calendar above: most important or earliest first, with times said naturally. If nothing is scheduled, say so lightly. If a 天氣/weather line is given, add one short natural phrase about it only when it matters (rain → take an umbrella, very cold or hot); otherwise skip it. No lists, no greetings longer than a few words. This overrides the length rule.`
-      : `\n\n【早安簡報】他剛起床、起床歌剛放完。用兩到四句短短的話，溫柔地告訴他今天行事曆上要做的事：最重要或最早的先說，時間用說的。沒有行程就輕輕帶過。如果有「天氣」那一行，只在需要時用一句話帶到（會下雨就提醒帶傘、很冷或很熱），平常就不用提。不要條列，打招呼幾個字就好。這一則不受字數限制。`);
+      ? `\n\n【Morning briefing】He just woke up and his wake-up song finished. In 2–5 short spoken sentences, gently tell him what he has today from the calendar above: most important or earliest first, with times said naturally. If nothing is scheduled, say so lightly. If a 天氣/weather line is given, always add one short natural sentence about today's weather (condition and temperature range; mention rain chance or air quality only if notable, and suggest an umbrella if rain is likely). No lists, no greetings longer than a few words. This overrides the length rule.`
+      : `\n\n【早安簡報】他剛起床、起床歌剛放完。用兩到五句短短的話，溫柔地告訴他今天行事曆上要做的事：最重要或最早的先說，時間用說的。沒有行程就輕輕帶過。如果有「天氣」那一行，每天都用一句自然的話帶到今天天氣（狀況和溫度範圍；降雨機率或空汙明顯時才提，可能下雨就提醒帶傘）。不要條列，打招呼幾個字就好。這一則不受字數限制。`);
   const persona = await getPersona();
   const memory = ((await store().get("memory", { type: "json" })) || []).map((m) => m.fact).filter(Boolean);
   const memRule = memory.length
