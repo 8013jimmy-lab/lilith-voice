@@ -141,7 +141,7 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
       signal,
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(opts.tools ? { tools: opts.tools } : {}) }),
+      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(opts.tools ? { tools: opts.tools } : {}), ...(opts.toolChoice ? { tool_choice: opts.toolChoice } : {}) }),
     });
     d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error("Claude 錯誤：" + (d.error?.message || r.status));
@@ -294,7 +294,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "music",
-    description: "Play music on the user's iPhone (YouTube Music). Before calling, do ONE web_search to find the song's YouTube video URL and pass it as video_url, so it starts playing directly. Call it ONLY when his latest message explicitly asks (or he just agreed — 好、可以、放吧、嗯好 — to something you offered in your previous reply) you to play / put on a song, artist, album or kind of music. Asking for a song at all — 放歌、放一首、再放一首、再一首、來首歌、放點音樂 — counts as asking: you MUST call this tool (pick the song yourself if he didn't name one). Never just name or announce a song in your reply without calling this tool; if you say you're playing something, you must have called it. (下一首/上一首 of what is already playing is the media tool.) Not for talking about music.",
+    description: "Play music on the user's iPhone (YouTube Music). Before calling, do ONE web_search to find the song's YouTube video URL and pass it as video_url, so it starts playing directly. Call it whenever his latest message shows he wants to hear music or a song now, however he phrases it and whatever the mood or context (to sleep, study, relax, work out, a rainy night, etc.), or when he just agreed (好、可以、放吧、嗯好) to music you offered in your previous reply. Examples: 放歌、放一首、再放一首、來首歌、放點音樂、我想聽歌、幫我放一點要睡覺的音樂、放點讀書時聽的、來點輕鬆的. If he names no song, pick one fitting song yourself and call this tool; never only name, suggest or announce a song in your reply without calling it. If you say you're playing something, you must have called it. Exception: 下一首/上一首 of what is already playing is the media tool. Not for just talking about music (e.g. asking what you like to listen to).",
     input_schema: {
       type: "object",
       properties: {
@@ -589,6 +589,12 @@ async function autoStep(frames) {
   return a ? { text, action: "swipe", command: a.command } : { text };
 }
 
+// 他是不是想聽音樂（放／聽 + 音樂／歌）；切歌、歌單、只是聊音樂的不算
+function wantsMusic(t) {
+  t = String(t || "");
+  return /[放聽]/.test(t) && /(音樂|歌)/.test(t) && !/(下一首|上一首|歌單|喜歡|推薦|是什麼|叫什麼|哪一?首|誰唱|在聽|聽過|好聽|暫停|停)/.test(t);
+}
+
 async function chat(text, opts = {}) {
   const brief = !!opts.brief;
   let ctx = String(opts.ctx || "").trim().slice(0, 4000);
@@ -699,7 +705,26 @@ async function chat(text, opts = {}) {
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、滑 Reels、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / swipe / website / maps / app），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
-        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) });
+        const callOpts = { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) };
+        let rich = await claude(system + toolRule, contents, 1024, callOpts);
+        // 保底：他明明要聽音樂，她卻只講了歌名、沒有呼叫任何動作工具時，強制再叫一次 music 工具
+        const MEMO = ["remember", "shape_self", "forget"];
+        if (wantsMusic(text) && !rich.actions.some((a) => !MEMO.includes(a.type))) {
+          try {
+            const forced = await claude(system + toolRule, contents, 1024, { ...callOpts, timeout: 20000, toolChoice: { type: "tool", name: "music" } });
+            if (forced.actions.some((a) => a.kind === "music")) {
+              console.log("music fallback: forced music tool");
+              // 強制呼叫時沒辦法先 web_search：影片網址不在已知清單裡就可能是猜的，改開 YouTube Music 搜尋頁比較保險
+              for (const a of forced.actions) {
+                const id = a.kind === "music" && ytIdOf(a.url);
+                if (id && !knownRule.includes(id)) a.url = `https://music.youtube.com/search?q=${encodeURIComponent(a.query || "")}`;
+              }
+              rich = { ...forced, text: forced.text, actions: [...rich.actions.filter((a) => MEMO.includes(a.type)), ...forced.actions.filter((a) => !MEMO.includes(a.type))] };
+            }
+          } catch (e) {
+            console.log("music fallback failed:", e.message);
+          }
+        }
         reply = rich.text;
         // 記憶在伺服器存，不交給手機
         const mems = rich.actions.filter((a) => a.type === "remember" && a.fact);
