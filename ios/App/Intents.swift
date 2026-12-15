@@ -37,8 +37,13 @@ struct SpeakAndPlayIntent: AudioPlaybackIntent {
     @Parameter(title: "文字")
     var text: String
 
+    @Parameter(title: "等她講完", default: false)
+    var waitUntilDone: Bool
+
     static var parameterSummary: some ParameterSummary {
-        Summary("用 Vesper 的聲音念出來 \(\.$text)")
+        Summary("用 Vesper 的聲音念出來 \(\.$text)") {
+            \.$waitUntilDone
+        }
     }
 
     func perform() async throws -> some IntentResult {
@@ -47,6 +52,11 @@ struct SpeakAndPlayIntent: AudioPlaybackIntent {
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         let r = try await Isla.shared.speak(clean, background: !active)
         try await IslaPlayer.shared.play(r.url)
+        // 開著遊戲（例如寶可夢）時通知音效會被吃掉，用這個直接播；等她講完再讓捷徑往下（免得馬上又開始聽寫）
+        if waitUntilDone {
+            let secs = Double(r.samples.count) / Double(max(r.sr, 1))
+            try? await Task.sleep(nanoseconds: UInt64((secs + 0.4) * 1_000_000_000))
+        }
         return .result()
     }
 }
