@@ -121,7 +121,7 @@ class HidMouse(
 
     /** 推到左下角，再用慢速移到 (fx, fy) */
     private fun pointTo(fx: Float, fy: Float) {
-        repeat(40) { report(0, -127, 127); sleep(4) }
+        repeat(maxOf(pushesX(), pushesY())) { report(0, -127, 127); sleep(4) }
         sleep(80)
         val dx = (fx.coerceIn(0f, 1f) * prefs.screenW).toInt()
         val dy = -((1f - fy.coerceIn(0f, 1f)) * prefs.screenH).toInt()
@@ -135,7 +135,7 @@ class HidMouse(
     }
 
     private fun backToReel() {
-        repeat(30) { report(0, 0, 127); sleep(4) }
+        repeat(pushesY()) { report(0, 0, 127); sleep(4) }
         sleep(60)
         moveSteps(0, -prefs.reelFromBottom)
     }
@@ -157,7 +157,7 @@ class HidMouse(
     private fun throwBallNow() {
         if (prefs.homeX) homeX()
         // 推到最底（底部不會拉出控制中心），再往上移到寶貝球
-        repeat(30) { report(0, 0, 127); sleep(4) }
+        repeat(pushesY()) { report(0, 0, 127); sleep(4) }
         sleep(60)
         moveSteps(0, -prefs.throwFromBottom)
         sleep(80)
@@ -174,14 +174,18 @@ class HidMouse(
         report(0, 0, 0)
         sleep(150)
         // 回到滑 Reels 的高度：先推到底再往上
-        repeat(30) { report(0, 0, 127); sleep(4) }
+        repeat(pushesY()) { report(0, 0, 127); sleep(4) }
         sleep(60)
         moveSteps(0, -prefs.reelFromBottom)
     }
 
+    /** 撞牆要推幾下：依校正數字推到 1.5 倍遠，保證一定撞到邊（追蹤速度慢時數字會很大） */
+    private fun pushesX() = ((maxOf(prefs.screenW, prefs.centerX) * 3 / 2) / 127 + 5).coerceIn(30, 400)
+    private fun pushesY() = ((maxOf(prefs.screenH, prefs.reelFromBottom, prefs.throwFromBottom) * 3 / 2) / 127 + 5).coerceIn(30, 400)
+
     /** 先推到螢幕最左邊，再往右移到大約中間。只動左右，不碰上下兩邊（上緣會拉出通知／控制中心） */
     private fun homeX() {
-        repeat(30) { report(0, -127, 0); sleep(4) }
+        repeat(pushesX()) { report(0, -127, 0); sleep(4) }
         sleep(60)
         moveSteps(prefs.centerX, 0)
     }
