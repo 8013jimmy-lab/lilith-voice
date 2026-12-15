@@ -72,7 +72,12 @@ class MouseService : Service() {
             "prev", "previous", "上一支" -> mouse.prev()
             "center", "home" -> mouse.center()
             "throw", "丟球" -> mouse.throwBall()
-            else -> "不認得的指令：$cmd"
+            else -> if (cmd.startsWith("tap:") || cmd.startsWith("point:")) {
+                val xy = cmd.substringAfter(":").split(",").mapNotNull { it.trim().toFloatOrNull() }
+                if (xy.size == 2) {
+                    if (cmd.startsWith("tap:")) mouse.tapAt(xy[0], xy[1]) else mouse.pointAt(xy[0], xy[1])
+                } else "座標格式要像 tap:0.5,0.6"
+            } else "不認得的指令：$cmd"
         }
         val result = if (err == null) "ok:$cmd" else "err:$err"
         log(if (err == null) "Vesper：$cmd" else "Vesper：$cmd → $err")

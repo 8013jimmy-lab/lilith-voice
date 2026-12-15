@@ -115,6 +115,13 @@ class MainActivity : Activity() {
             button("🎯 丟球（寶可夢）") { withMouse { it.throwBall() } },
         ))
 
+        col.addView(header("校正點擊位置（看游標有沒有停在對的地方）"))
+        col.addView(row(
+            button("移到中間") { withMouse { it.pointAt(0.5f, 0.5f) } },
+            button("移到右上") { withMouse { it.pointAt(0.9f, 0.15f) } },
+            button("移到左下") { withMouse { it.pointAt(0.1f, 0.85f) } },
+        ))
+
         col.addView(header("3. 微調游標位置"))
         col.addView(row(
             button("←") { withMouse { it.nudge(-30, 0) } },
@@ -131,6 +138,9 @@ class MainActivity : Activity() {
         col.addView(field("throwFromBottom", "丟球：從最底往上移多少到寶貝球", prefs.throwFromBottom))
         col.addView(field("throwDistance", "丟球：往上甩多遠", prefs.throwDistance))
         col.addView(field("throwStep", "丟球：每一步多少（大＝球飛更遠）", prefs.throwStep))
+        col.addView(field("screenW", "校正：最左到最右要多少", prefs.screenW))
+        col.addView(field("screenH", "校正：最底到最頂要多少", prefs.screenH))
+        col.addView(field("tapStep", "點擊時每一步多少（小＝準）", prefs.tapStep))
         col.addView(field("reelFromBottom", "丟完球：從最底往上移多少回到 Reels 高度", prefs.reelFromBottom))
         homeX = CheckBox(this).apply {
             text = "每次先把游標推到左邊再歸位（避開右上角控制中心）"
@@ -196,6 +206,9 @@ class MainActivity : Activity() {
         prefs.throwDistance = v("throwDistance", prefs.throwDistance)
         prefs.throwStep = v("throwStep", prefs.throwStep).coerceAtMost(127)
         prefs.reelFromBottom = v("reelFromBottom", prefs.reelFromBottom)
+        prefs.screenW = v("screenW", prefs.screenW)
+        prefs.screenH = v("screenH", prefs.screenH)
+        prefs.tapStep = v("tapStep", prefs.tapStep).coerceAtMost(127)
         prefs.homeX = homeX.isChecked
         toast("存好了")
     }

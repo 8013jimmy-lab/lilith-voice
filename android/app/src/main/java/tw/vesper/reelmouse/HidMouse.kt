@@ -78,6 +78,12 @@ class HidMouse(
     /** 寶可夢：游標到寶貝球（畫面底部中間），按住快速往上甩 */
     fun throwBall() = enqueue("throw") { throwBallNow() }
 
+    /** 移到螢幕上的某一點（0～1，左上角是 0,0）並點一下 */
+    fun tapAt(fx: Float, fy: Float) = enqueue("tap") { pointTo(fx, fy); click(); sleep(150); backToReel() }
+
+    /** 只移過去不點（校正用） */
+    fun pointAt(fx: Float, fy: Float) = enqueue("point") { pointTo(fx, fy) }
+
     /** 游標歸位，不點擊 */
     fun center() = enqueue("center") { homeX() }
 
@@ -111,6 +117,41 @@ class HidMouse(
         sleep(120)
         // 游標移回原本的高度（用一樣的速度，iPhone 的加速度才會一樣，不會越跑越偏）
         moveSteps(0, -dir * dist)
+    }
+
+    /** 推到左下角，再用慢速移到 (fx, fy) */
+    private fun pointTo(fx: Float, fy: Float) {
+        repeat(40) { report(0, -127, 127); sleep(4) }
+        sleep(80)
+        val dx = (fx.coerceIn(0f, 1f) * prefs.screenW).toInt()
+        val dy = -((1f - fy.coerceIn(0f, 1f)) * prefs.screenH).toInt()
+        moveSlow(dx, dy, prefs.tapStep)
+        sleep(80)
+    }
+
+    private fun click() {
+        report(1, 0, 0); sleep(60)
+        report(0, 0, 0)
+    }
+
+    private fun backToReel() {
+        repeat(30) { report(0, 0, 127); sleep(4) }
+        sleep(60)
+        moveSteps(0, -prefs.reelFromBottom)
+    }
+
+    private fun moveSlow(dx: Int, dy: Int, stepIn: Int) {
+        var rx = dx
+        var ry = dy
+        val step = stepIn.coerceIn(1, 127)
+        while (rx != 0 || ry != 0) {
+            val sx = rx.coerceIn(-step, step)
+            val sy = ry.coerceIn(-step, step)
+            report(0, sx, sy)
+            sleep(10)
+            rx -= sx
+            ry -= sy
+        }
     }
 
     private fun throwBallNow() {

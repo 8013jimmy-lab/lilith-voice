@@ -55,6 +55,22 @@ class Prefs(context: Context) {
         get() = sp.getInt("reelFromBottom", 400)
         set(v) = sp.edit().putInt("reelFromBottom", v).apply()
 
+    // ───── 點螢幕上某個位置（寶可夢地圖） ─────
+    /** 游標從最左移到最右要多少滑鼠單位（校正用） */
+    var screenW: Int
+        get() = sp.getInt("screenW", 400)
+        set(v) = sp.edit().putInt("screenW", v).apply()
+
+    /** 游標從最底移到最頂要多少滑鼠單位（校正用） */
+    var screenH: Int
+        get() = sp.getInt("screenH", 860)
+        set(v) = sp.edit().putInt("screenH", v).apply()
+
+    /** 點擊時游標每一步移多少（小＝慢但準，iPhone 的加速度影響較小） */
+    var tapStep: Int
+        get() = sp.getInt("tapStep", 8)
+        set(v) = sp.edit().putInt("tapStep", v).apply()
+
     /** 最後連過的 iPhone（藍牙位址），開 App 時自動重連 */
     var hostAddress: String?
         get() = sp.getString("host", null)
