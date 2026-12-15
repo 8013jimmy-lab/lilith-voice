@@ -19,10 +19,10 @@ def build():
     A = []
     rep = U()
     A.append(act("is.workflow.actions.repeat.count", GroupingIdentifier=rep, WFControlFlowMode=0, WFRepeatCount=200, UUID=U()))
-    ask = U()
-    A.append(app_intent("WatchAskIntent", ask, text="[AUTO]", speak=False, fullJSON=True))
+    # Mac 的 shortcuts sign 不認得 Vesper App 的動作，所以這兩格用註解佔位，匯入後在 iPhone 上換成真的動作
+    A.append(act("is.workflow.actions.comment", WFCommentActionText="👉 把這格換成「Vesper 看著回答」：文字 [AUTO]、念出來 關、回傳完整 JSON 開"))
     d = U()
-    A.append(act("is.workflow.actions.detect.dictionary", UUID=d, WFInput=att(out(ask, "Vesper 看著回答"))))
+    A.append(act("is.workflow.actions.detect.dictionary", UUID=d))
     t = U()
     A.append(act("is.workflow.actions.getvalueforkey", UUID=t, WFInput=att(out(d, "Dictionary")),
                  WFDictionaryKey="text", WFGetDictionaryValueType="Value"))
@@ -38,7 +38,7 @@ def build():
     c = U()
     A.append(act("is.workflow.actions.getvalueforkey", UUID=c, WFInput=att(out(d, "Dictionary")),
                  WFDictionaryKey="command", WFGetDictionaryValueType="Value"))
-    A.append(app_intent("ReelSwipeIntent", U(), command=tok(out(c, "Dictionary Value"))))
+    A.append(act("is.workflow.actions.comment", WFCommentActionText="👉 把這格換成「Vesper 滑 Reels」：動作 = 上面那格的辭典值（command）"))
     A.append(act("is.workflow.actions.delay", WFDelayTime=4))
     A.append(act("is.workflow.actions.conditional", GroupingIdentifier=g2, WFControlFlowMode=1, UUID=U()))
     A.append(act("is.workflow.actions.delay", WFDelayTime=2))
