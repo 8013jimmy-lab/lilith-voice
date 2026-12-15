@@ -40,6 +40,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("throwFromBottom", 60)
         set(v) = sp.edit().putInt("throwFromBottom", v).apply()
 
+    /** 寶貝球在畫面的高度（%，0 = 最上面、100 = 最下面） */
+    var ballYPct: Int
+        get() = sp.getInt("ballYPct", 88)
+        set(v) = sp.edit().putInt("ballYPct", v).apply()
+
     /** 丟球往上甩多遠 */
     var throwDistance: Int
         get() = sp.getInt("throwDistance", 260)

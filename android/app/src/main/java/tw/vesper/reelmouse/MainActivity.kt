@@ -120,6 +120,7 @@ class MainActivity : Activity() {
             button("移到中間") { withMouse { it.pointAt(0.5f, 0.5f) } },
             button("移到右上") { withMouse { it.pointAt(0.9f, 0.15f) } },
             button("移到左下") { withMouse { it.pointAt(0.1f, 0.85f) } },
+            button("移到寶貝球") { withMouse { it.pointAt(0.5f, prefs.ballYPct / 100f) } },
         ))
 
         col.addView(header("3. 微調游標位置"))
@@ -135,7 +136,7 @@ class MainActivity : Activity() {
         col.addView(field("step", "每一步移動多少（大＝快，最多 127）", prefs.step))
         col.addView(field("stepDelayMs", "每一步間隔（毫秒）", prefs.stepDelayMs))
         col.addView(field("centerX", "從左邊往右移多少到中間", prefs.centerX))
-        col.addView(field("throwFromBottom", "丟球：從最底往上移多少到寶貝球", prefs.throwFromBottom))
+        col.addView(field("ballYPct", "丟球：寶貝球高度（%，上 0／下 100）", prefs.ballYPct))
         col.addView(field("throwDistance", "丟球：往上甩多遠", prefs.throwDistance))
         col.addView(field("throwStep", "丟球：每一步多少（大＝球飛更遠，最多 127）", prefs.throwStep))
         col.addView(field("screenW", "校正：最左到最右要多少", prefs.screenW))
@@ -202,7 +203,7 @@ class MainActivity : Activity() {
         prefs.step = v("step", prefs.step).coerceAtMost(127)
         prefs.stepDelayMs = v("stepDelayMs", prefs.stepDelayMs)
         prefs.centerX = v("centerX", prefs.centerX)
-        prefs.throwFromBottom = v("throwFromBottom", prefs.throwFromBottom)
+        prefs.ballYPct = v("ballYPct", prefs.ballYPct).coerceIn(1, 99)
         prefs.throwDistance = v("throwDistance", prefs.throwDistance)
         prefs.throwStep = v("throwStep", prefs.throwStep).coerceAtMost(127)
         prefs.reelFromBottom = v("reelFromBottom", prefs.reelFromBottom)

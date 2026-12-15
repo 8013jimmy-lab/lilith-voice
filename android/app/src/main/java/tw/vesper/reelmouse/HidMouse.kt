@@ -155,12 +155,8 @@ class HidMouse(
     }
 
     private fun throwBallNow() {
-        if (prefs.homeX) homeX()
-        // 推到最底（底部不會拉出控制中心），再往上移到寶貝球
-        repeat(pushesY()) { report(0, 0, 127); sleep(4) }
-        sleep(60)
-        moveSteps(0, -prefs.throwFromBottom)
-        sleep(80)
+        // 用和「點寶可夢」同一套校正：寶貝球在畫面左右正中間、由上往下 ballYPct% 的地方
+        pointTo(0.5f, prefs.ballYPct / 100f)
         // 按下 → 快速往上甩 → 放開
         report(1, 0, 0); sleep(40)
         var left = prefs.throwDistance
