@@ -181,6 +181,19 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
 }
 
 // 給 Claude 的工具：上網搜尋（Anthropic 代為執行），以及要交給 iPhone 捷徑去做的動作
+const MEMORY_TOOL = {
+  name: "remember",
+  description: "Save a lasting fact about him to your long-term memory (where he lives, school, people in his life, likes/dislikes, plans, corrections). Use it whenever he tells you something about himself worth remembering, or corrects something you got wrong (e.g. 我住台中不是台北). Keep each fact short, in Traditional Chinese, written about him (他…). If it corrects or updates an older fact, put a short phrase from the old fact in 'replaces'. This does not need his permission and he won't see it as an action.",
+  input_schema: {
+    type: "object",
+    properties: {
+      fact: { type: "string", description: "e.g. 他住在台中（不是台北）" },
+      replaces: { type: "string", description: "Optional. Words from an old memory this replaces, e.g. 台北" },
+    },
+    required: ["fact"],
+  },
+};
+
 const ACTION_TOOLS = [
   {
     name: "reminder",
@@ -408,6 +421,19 @@ async function sleepInfo(wakeParam) {
   return t + `如果明顯比平常早或晚（差半小時以上），或昨晚睡很晚，可以用一句輕鬆關心的話帶到，例如「今天怎麼這麼早起」「今天睡比較晚喔」「昨天幾點睡的？」。不用每天都提，也不要說教。`;
 }
 
+async function saveMemory(items) {
+  let mem = (await store().get("memory", { type: "json" })) || [];
+  for (const it of items) {
+    const fact = String(it.fact).trim().slice(0, 120);
+    const rep = String(it.replaces || "").trim();
+    if (rep) mem = mem.filter((m) => !m.fact.includes(rep));
+    mem = mem.filter((m) => m.fact !== fact);
+    mem.push({ fact, at: new Date().toISOString() });
+  }
+  await store().setJSON("memory", mem.slice(-40));
+  console.log("memory saved:", items.map((i) => i.fact).join(" | "));
+}
+
 async function chat(text, opts = {}) {
   const brief = !!opts.brief;
   let ctx = String(opts.ctx || "").trim().slice(0, 4000);
@@ -463,7 +489,11 @@ async function chat(text, opts = {}) {
       ? `\n\n【Morning briefing】He just woke up and his wake-up song finished. In 2–4 short spoken sentences, gently tell him what he has today from the calendar above: most important or earliest first, with times said naturally. If nothing is scheduled, say so lightly. If a 天氣/weather line is given, add one short natural phrase about it only when it matters (rain → take an umbrella, very cold or hot); otherwise skip it. No lists, no greetings longer than a few words. This overrides the length rule.`
       : `\n\n【早安簡報】他剛起床、起床歌剛放完。用兩到四句短短的話，溫柔地告訴他今天行事曆上要做的事：最重要或最早的先說，時間用說的。沒有行程就輕輕帶過。如果有「天氣」那一行，只在需要時用一句話帶到（會下雨就提醒帶傘、很冷或很熱），平常就不用提。不要條列，打招呼幾個字就好。這一則不受字數限制。`);
   const persona = await getPersona();
-  const system = persona + rule + fresh + taste + likedRule + listRule + sharedRule + ctxRule + briefRule;
+  const memory = ((await store().get("memory", { type: "json" })) || []).map((m) => m.fact).filter(Boolean);
+  const memRule = memory.length
+    ? `\n\n【你記得關於他的事（以這裡為準，比聊天紀錄新）】\n- ${memory.join("\n- ")}\n時間用台北時區只是時區，不代表他住在台北；地點、天氣、附近的店，以他住的地方為準。`
+    : "\n\n時間用台北時區只是時區，不代表他住在台北。";
+  const system = persona + memRule + rule + fresh + taste + likedRule + listRule + sharedRule + ctxRule + briefRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
@@ -483,9 +513,14 @@ async function chat(text, opts = {}) {
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / website / maps / app），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
-        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS], cachePrefix: persona.length, image });
+        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL], cachePrefix: persona.length, image });
         reply = rich.text;
+        // 記憶在伺服器存，不交給手機
+        const mems = rich.actions.filter((a) => a.type === "remember" && a.fact);
+        if (mems.length) await saveMemory(mems);
+        rich.actions = rich.actions.filter((a) => a.type !== "remember");
         extra = { actions: rich.actions, links: rich.links };
+        if (!reply && mems.length) reply = EN ? "Mm, I'll remember that." : "嗯，我記住了。";
         if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
       } else {
         reply = await claude(system, contents, 300, { timeout: image ? 20000 : 6000, cachePrefix: persona.length, image });
@@ -759,6 +794,15 @@ export default async (req) => {
     }
 
     // 從 YouTube / YouTube Music 分享歌或歌單給她：GET /api/song?pw=…&url=…
+    // 她記得的事：GET 看全部；POST {"memory":["…","…"]} 整份取代（拿來刪錯的）
+    if (route === "memory") {
+      if (req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const list = (Array.isArray(b.memory) ? b.memory : []).map((f) => ({ fact: String(f).slice(0, 120), at: new Date().toISOString() }));
+        await store().setJSON("memory", list.slice(-40));
+      }
+      return json((await store().get("memory", { type: "json" })) || []);
+    }
     if (route === "song") {
       const link = url.searchParams.get("url") || (req.method === "POST" ? (await req.json().catch(() => ({}))).url : "");
       const r = await saveYouTube(link);
