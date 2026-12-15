@@ -110,6 +110,14 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
   }
   while (messages.length && messages[0].role !== "user") messages.shift();
   if (!messages.length) throw new Error("沒有文字");
+  if (opts.image && opts.image.data) {
+    const last = messages[messages.length - 1];
+    if (last && last.role === "user") {
+      const mt = /^image\/(jpeg|png|gif|webp)$/.test(opts.image.media_type || "") ? opts.image.media_type : "image/jpeg";
+      last.content = [{ type: "image", source: { type: "base64", media_type: mt, data: String(opts.image.data).replace(/^data:[^,]+,/, "").replace(/\s+/g, "") } },
+        { type: "text", text: last.content }];
+    }
+  }
   const signal = AbortSignal.timeout(opts.timeout || 8000);
   // 提示快取：角色設定（加上前面的工具定義）每次都一樣，標記起來讓 Anthropic 快取 5 分鐘，
   // 連續聊天時這段只收約一成的價錢。後面會變的部分（最近說過的話、行程等）照常計費。
@@ -418,6 +426,9 @@ async function chat(text, opts = {}) {
   }
   text = String(text || "").trim().slice(0, 2000);
   if (brief && !text) text = EN ? "(Good morning. I just woke up.)" : "（早安，我剛起床。）";
+  // 照片：base64 JPEG/PNG，只送給這一輪的 Claude，紀錄裡只留「傳了一張照片」
+  const image = opts.image && opts.image.data ? opts.image : null;
+  if (image) text = (text ? text + " " : "") + "（傳了一張照片給你）";
   if (!text) throw new Error("沒有文字");
   const history = (await store().get("chat", { type: "json" })) || [];
   history.push({ role: "user", text, at: new Date().toISOString() });
@@ -472,12 +483,12 @@ async function chat(text, opts = {}) {
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / website / maps / app），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
-        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS], cachePrefix: persona.length });
+        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS], cachePrefix: persona.length, image });
         reply = rich.text;
         extra = { actions: rich.actions, links: rich.links };
         if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
       } else {
-        reply = await claude(system, contents, 300, { timeout: 6000, cachePrefix: persona.length });
+        reply = await claude(system, contents, 300, { timeout: image ? 20000 : 6000, cachePrefix: persona.length, image });
       }
     } catch (e) {
       if (!isTimeout(e) || !process.env.GEMINI_API_KEY) {
@@ -657,7 +668,8 @@ export default async (req) => {
         const body = req.method === "POST" ? await req.json() : {};
         const q = (k) => (req.method === "GET" ? url.searchParams.get(k) : body[k]);
         const text = q("text");
-        const msg = await chat(text, { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake") });
+        const img = req.method === "POST" && body.image ? { data: body.image, media_type: body.mime || "image/jpeg" } : null;
+        const msg = await chat(text, { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake"), image: img });
         // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
         let v = (await store().get("voice", { type: "json" })) || {};
         // 語音伺服器（Colab）關掉時不給 audio，免得捷徑卡在連不到的網址、後面的動作都沒做
