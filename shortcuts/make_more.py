@@ -73,6 +73,26 @@ def pomodoro():
                  WFDuration={"Value": {"Magnitude": att(out(n, "Provided Input")), "Unit": "min"},
                              "WFSerializationType": "WFQuantityFieldValue"}))
     ask_her(A, "（他要開始專心讀書 ", out(n, "Provided Input"), " 分鐘了，計時器已經開了。用一句很短的話幫他打氣，不要問問題。）")
+    # 先請她寫好「休息」那句，做成 N 分鐘後跳出的提醒事項（iOS 沒有「計時器結束」自動化）
+    t = U()
+    A.append(act("is.workflow.actions.gettext", UUID=t, WFTextActionText=tok(
+        "（等一下他讀完 ", out(n, "Provided Input"), " 分鐘時會看到這句。用一句溫柔的話叫他起來休息五分鐘、喝點水，誇他一下。只寫那一句。）")))
+    enc = U()
+    A.append(act("is.workflow.actions.urlencode", UUID=enc, WFEncodeMode="Encode", WFInput=tok(out(t, "Text"))))
+    c = U()
+    A.append(act("is.workflow.actions.downloadurl", UUID=c, WFHTTPMethod="GET",
+                 WFURL=tok(f"{SITE}/api/chat?pw=", var("密碼"), "&text=", out(enc, "URL Encoded Text"))))
+    txt = U()
+    A.append(act("is.workflow.actions.getvalueforkey", UUID=txt, WFInput=att(out(c, "Contents of URL")),
+                 WFDictionaryKey="text", WFGetDictionaryValueType="Value"))
+    d = U()
+    A.append(act("is.workflow.actions.adjustdate", UUID=d, WFAdjustOperation="Add",
+                 WFDate=tok({"Type": "CurrentDate"}),
+                 WFDuration={"Value": {"Magnitude": att(out(n, "Provided Input")), "Unit": "min"},
+                             "WFSerializationType": "WFQuantityFieldValue"}))
+    A.append(act("is.workflow.actions.addnewreminder", UUID=U(),
+                 WFCalendarItemTitle=tok("Vesper：", out(txt, "Dictionary Value")),
+                 WFAlertEnabled="Alert", WFAlertCustomTime=tok(out(d, "Adjusted Date"))))
     return wrap(A)
 
 if __name__ == "__main__":
@@ -85,7 +105,6 @@ if __name__ == "__main__":
         ("Vesper 低電量", simple("（他的手機電量剛掉到 20%。用一句帶點撒嬌的話提醒他去充電，像是怕之後聯絡不到他。）")),
         ("Vesper 充電", charge()),
         ("Vesper 番茄鐘", pomodoro()),
-        ("Vesper 休息", simple("（他剛讀完一輪、計時器響了。用一句溫柔的話叫他起來休息五分鐘、喝點水，誇他一下。）", sound=True)),
     ]
     for name, wf in items:
         with open(os.path.join(d, f"{name}-unsigned.shortcut"), "wb") as f:
