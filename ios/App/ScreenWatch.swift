@@ -1,0 +1,194 @@
+// Vesper 陪看：讀螢幕廣播擴充存的最近幾張畫面和影片聲音，他問的時候才送去給她看
+// 需要：App Groups（和 Broadcast 擴充同一組）、Info.plist 的 NSSpeechRecognitionUsageDescription
+import AppIntents
+import ReplayKit
+import Speech
+import SwiftUI
+import UIKit
+
+enum ScreenWatch {
+    /// 影片聲音轉文字用的語言；"off" = 不聽聲音
+    static var listenLang: String {
+        get { UserDefaults.standard.string(forKey: "watchListenLang") ?? "zh-TW" }
+        set { UserDefaults.standard.set(newValue, forKey: "watchListenLang") }
+    }
+
+    static var isLive: Bool {
+        guard let s = ScreenShared.status(), s.live else { return false }
+        // 擴充被系統關掉時不一定來得及寫 live=false：最近 10 秒沒有新畫面就當作沒在廣播
+        guard let last = ScreenShared.frames().last else { return Date().timeIntervalSince1970 - s.started < 10 }
+        return Date().timeIntervalSince1970 - last.t < 10
+    }
+
+    /// 影片最近 15 秒的聲音 → 文字（裝置上辨識，最多等 6 秒；沒權限、沒聲音就回 nil）
+    static func heardText() async -> String? {
+        let lang = listenLang
+        guard lang != "off", SFSpeechRecognizer.authorizationStatus() == .authorized,
+              let raw = ScreenShared.recentAudio(), raw.count > 16000,   // 至少 0.5 秒
+              let rec = SFSpeechRecognizer(locale: Locale(identifier: lang)), rec.isAvailable else { return nil }
+        let samples: [Float] = raw.withUnsafeBytes { p in p.bindMemory(to: Int16.self).map { Float($0) / 32768 } }
+        // 太小聲（靜音、只有背景音）就不辨識
+        let rms = (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
+        guard rms > 0.005 else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("watch-heard.wav")
+        guard (try? AudioIO.writeWav(samples, sr: 16000, to: url)) != nil else { return nil }
+        let req = SFSpeechURLRecognitionRequest(url: url)
+        req.shouldReportPartialResults = false
+        if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
+        return await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
+            let box = OnceBox(cont)
+            let task = rec.recognitionTask(with: req) { result, error in
+                if let r = result, r.isFinal { box.finish(r.bestTranscription.formattedString) }
+                else if error != nil { box.finish(nil) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 6) { task.cancel(); box.finish(nil) }
+        }
+    }
+
+    /// 帶著最近的畫面問 Vesper；回傳 /api/chat 的整份 JSON
+    static func ask(_ text: String) async throws -> [String: Any] {
+        let s = Settings.shared
+        guard !s.password.isEmpty, let url = URL(string: s.siteURL.trimmingCharacters(in: .whitespaces) + "/api/chat") else {
+            throw VoiceError.badOutput("Vesper App 裡還沒填網站密碼")
+        }
+        let frames = ScreenShared.recentFrames()
+        var body: [String: Any] = ["text": text]
+        if !frames.isEmpty {
+            body["frames"] = frames.map { ["data": $0.0.base64EncodedString(), "ago": Int($0.1.rounded())] }
+            if let heard = await heardText(), !heard.isEmpty { body["heard"] = heard }
+        }
+        var req = URLRequest(url: url, timeoutInterval: 45)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.setValue(s.password, forHTTPHeaderField: "x-password")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            throw VoiceError.badOutput("Vesper 網站回錯誤：\(json["error"] as? String ?? "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)")")
+        }
+        var out = json
+        out["watched"] = frames.count   // 這次附了幾張畫面（0 = 沒在廣播）
+        return out
+    }
+}
+
+/// continuation 只能 resume 一次
+private final class OnceBox: @unchecked Sendable {
+    private var cont: CheckedContinuation<String?, Never>?
+    private let lock = NSLock()
+    init(_ c: CheckedContinuation<String?, Never>) { cont = c }
+    func finish(_ v: String?) {
+        lock.lock(); let c = cont; cont = nil; lock.unlock()
+        c?.resume(returning: v)
+    }
+}
+
+/// 捷徑動作：把他說的話連同螢幕畫面送給 Vesper，她看完回話（預設用通知音效念出來）
+struct WatchAskIntent: AppIntent {
+    static let title: LocalizedStringResource = "Vesper 看著回答"
+    static let description = IntentDescription("把你說的話和螢幕廣播最近的畫面一起給 Vesper，她看完回你。沒有在廣播時就跟平常一樣聊天。")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "文字", default: "")
+    var text: String
+
+    @Parameter(title: "念出來", default: true)
+    var speak: Bool
+
+    @Parameter(title: "回傳完整 JSON", default: false)
+    var fullJSON: Bool
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("讓 Vesper 看著畫面回答 \(\.$text)") {
+            \.$speak
+            \.$fullJSON
+        }
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty && ScreenShared.recentFrames().isEmpty {
+            throw VoiceError.badOutput("還沒開始螢幕廣播：控制中心長按錄影鍵，選 Vesper，按開始廣播")
+        }
+        let json = try await ScreenWatch.ask(clean)
+        let reply = json["text"] as? String ?? ""
+        if speak, !reply.isEmpty {
+            let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+            let r = try await Isla.shared.speak(reply, background: !active)
+            let secs = try await NotifySound.post(r.samples, sr: r.sr, text: reply)
+            try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000))
+        }
+        if fullJSON {
+            // 給捷徑分支用：action（例如 swipe）、command、links…都在裡面
+            let data = try JSONSerialization.data(withJSONObject: json)
+            return .result(value: String(data: data, encoding: .utf8) ?? "{}")
+        }
+        return .result(value: reply)
+    }
+}
+
+/// App 畫面上的「陪看」區塊
+struct ScreenWatchSection: View {
+    @State private var live = ScreenWatch.isLive
+    @State private var lastAgo: Double?
+    @State private var preview: UIImage?
+    @State private var lang = ScreenWatch.listenLang
+    @State private var speechOK = SFSpeechRecognizer.authorizationStatus() == .authorized
+    @State private var groupOK = ScreenShared.dir != nil
+    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Section {
+            HStack {
+                BroadcastButton().frame(width: 44, height: 44)
+                VStack(alignment: .leading) {
+                    Text(live ? "廣播中，她看得到" : "沒有在廣播")
+                    if let a = lastAgo { Text("最新畫面：\(Int(a)) 秒前").font(.footnote).foregroundStyle(.secondary) }
+                }
+            }
+            if let img = preview {
+                Image(uiImage: img).resizable().scaledToFit().frame(maxHeight: 220)
+            }
+            Picker("影片聲音", selection: $lang) {
+                Text("中文").tag("zh-TW")
+                Text("英文").tag("en-US")
+                Text("不聽").tag("off")
+            }
+            .onChange(of: lang) { _, v in ScreenWatch.listenLang = v }
+            if !speechOK && lang != "off" {
+                Button("允許語音辨識（聽影片在說什麼）") {
+                    SFSpeechRecognizer.requestAuthorization { st in
+                        DispatchQueue.main.async { speechOK = st == .authorized }
+                    }
+                }
+            }
+            if !groupOK {
+                Text("App Group 沒設定好：Xcode 兩個 Target 都要加同一個 App Group（\(ScreenShared.groupID)）")
+                    .font(.footnote).foregroundStyle(.red)
+            }
+        } header: { Text("陪看（螢幕廣播）") } footer: {
+            Text("按左邊的圓鈕或控制中心長按錄影鍵，選 Vesper 開始廣播。畫面只存在手機上，你用「Vesper 看著回答」問她時才送最近幾張給她。Netflix 這類有保護的影片錄下來是黑的。")
+        }
+        .onReceive(timer) { _ in refresh() }
+        .onAppear { refresh() }
+    }
+
+    private func refresh() {
+        live = ScreenWatch.isLive
+        let f = ScreenShared.recentFrames(maxAge: 3600)
+        lastAgo = f.last?.1
+        preview = f.last.flatMap { UIImage(data: $0.0) }
+    }
+}
+
+/// 系統的「開始廣播」按鈕，預先選好 Vesper 的擴充
+struct BroadcastButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
+        let v = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+        v.preferredExtension = (Bundle.main.bundleIdentifier ?? "") + ".Broadcast"
+        v.showsMicrophoneButton = false
+        return v
+    }
+    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {}
+}

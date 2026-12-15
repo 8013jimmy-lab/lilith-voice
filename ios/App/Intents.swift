@@ -312,6 +312,8 @@ struct IslaShortcuts: AppShortcutsProvider {
                     shortTitle: "Vesper 通知念", systemImageName: "bell.badge")
         AppShortcut(intent: MessageIntent(), phrases: ["用 \(.applicationName) 傳訊息"],
                     shortTitle: "Vesper 傳訊息", systemImageName: "message")
+        AppShortcut(intent: WatchAskIntent(), phrases: ["用 \(.applicationName) 看著回答"],
+                    shortTitle: "Vesper 看著回答", systemImageName: "eye")
         AppShortcut(intent: SpeakAndPlayIntent(), phrases: ["用 \(.applicationName) 念出來"],
                     shortTitle: "Vesper 念出來", systemImageName: "speaker.wave.2")
     }

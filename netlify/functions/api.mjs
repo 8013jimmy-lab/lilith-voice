@@ -110,12 +110,18 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
   }
   while (messages.length && messages[0].role !== "user") messages.shift();
   if (!messages.length) throw new Error("沒有文字");
-  if (opts.image && opts.image.data) {
+  // 照片（一張）或螢幕畫面（幾張，由舊到新）：接在最後一句使用者的話前面
+  const imgs = [...(opts.image && opts.image.data ? [opts.image] : []), ...(opts.images || []).filter((x) => x && x.data)];
+  if (imgs.length) {
     const last = messages[messages.length - 1];
     if (last && last.role === "user") {
-      const mt = /^image\/(jpeg|png|gif|webp)$/.test(opts.image.media_type || "") ? opts.image.media_type : "image/jpeg";
-      last.content = [{ type: "image", source: { type: "base64", media_type: mt, data: String(opts.image.data).replace(/^data:[^,]+,/, "").replace(/\s+/g, "") } },
-        { type: "text", text: last.content }];
+      const blocks = [];
+      for (const im of imgs) {
+        if (im.label) blocks.push({ type: "text", text: im.label });
+        const mt = /^image\/(jpeg|png|gif|webp)$/.test(im.media_type || "") ? im.media_type : "image/jpeg";
+        blocks.push({ type: "image", source: { type: "base64", media_type: mt, data: String(im.data).replace(/^data:[^,]+,/, "").replace(/\s+/g, "") } });
+      }
+      last.content = [...blocks, { type: "text", text: last.content }];
     }
   }
   const signal = AbortSignal.timeout(opts.timeout || 8000);
@@ -569,6 +575,12 @@ async function chat(text, opts = {}) {
   // 照片：base64 JPEG/PNG，只送給這一輪的 Claude，紀錄裡只留「傳了一張照片」
   const image = opts.image && opts.image.data ? opts.image : null;
   if (image) text = (text ? text + " " : "") + "（傳了一張照片給你）";
+  // 螢幕畫面：Vesper App 的螢幕廣播抽的最近幾張（由舊到新），只送給這一輪，紀錄裡只留「一起看」
+  const frames = (Array.isArray(opts.frames) ? opts.frames : []).filter((f) => f && f.data).slice(-4);
+  const heard = String(opts.heard || "").trim().slice(0, 600);
+  const watching = frames.length > 0;
+  if (watching && !text) text = EN ? "(What do you think of this?)" : "（你覺得這個怎樣？）";
+  if (watching) text += EN ? " (we're watching my phone screen together)" : "（我們正在一起看我手機上的畫面）";
   if (!text) throw new Error("沒有文字");
   const history = (await store().get("chat", { type: "json" })) || [];
   history.push({ role: "user", text, at: new Date().toISOString() });
@@ -623,7 +635,14 @@ async function chat(text, opts = {}) {
   const recallRule = picked.length
     ? `\n\n【這時候想起來的、關於他的其他事】\n${fmtLv(byLevel(picked, "fact"))}\n（你還記得更多，只是現在沒想起來；不確定的事別亂編，可以問他。）`
     : "";
-  const system = persona + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + briefRule;
+  const screenRule = !watching ? "" : EN
+    ? `\n\n【Watching together】The images in his latest message are frames from his iPhone screen right now (what he is watching: Instagram Reels, YouTube, etc.), oldest to newest; the last one is what is on screen now. Talk about it like a friend watching beside him: react to what is happening, what you notice, or answer his question about it. Don't narrate frame by frame or describe the app's buttons and UI. If the frames are black, the app probably blocks screen recording (Netflix and other protected video); say so lightly.` +
+      (heard ? `\nAudio from the video (automatic transcription, may be wrong): ${heard}` : "") +
+      `\nIf he asks to skip to the next or previous Reel, use the swipe tool.`
+    : `\n\n【一起看】他最新那句話附的圖，是他 iPhone 螢幕現在的畫面（他正在看的 IG Reels、YouTube 等），由舊到新，最後一張是現在螢幕上的。像坐在他旁邊一起看的朋友那樣聊：對內容的反應、你注意到的地方，或回答他問的。不要一張一張描述，也不要講 App 的按鈕介面。如果畫面是黑的，多半是那個 App 擋螢幕錄影（Netflix 這類有版權保護的影片），輕輕帶過就好。` +
+      (heard ? `\n影片裡聽到的（自動轉文字，可能有錯）：${heard}` : "") +
+      `\n他要換下一支或回上一支 Reels 時，用 swipe 工具。`;
+  const system = persona + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + briefRule + screenRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
@@ -643,7 +662,7 @@ async function chat(text, opts = {}) {
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、滑 Reels、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / swipe / website / maps / app），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
-        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + memRule.length, image });
+        const rich = await claude(system + toolRule, contents, 1024, { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) });
         reply = rich.text;
         // 記憶在伺服器存，不交給手機
         const mems = rich.actions.filter((a) => a.type === "remember" && a.fact);
@@ -660,7 +679,7 @@ ${didRule}`;
         if (!reply && (mems.length || selfs.length)) reply = EN ? "Mm, I'll remember that." : "嗯，我記住了。";
         if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
       } else {
-        reply = await claude(system, contents, 300, { timeout: image ? 20000 : 6000, cachePrefix: persona.length + memRule.length, image });
+        reply = await claude(system, contents, 300, { timeout: image || watching ? 20000 : 6000, cachePrefix: persona.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg" })) });
       }
     } catch (e) {
       if (!isTimeout(e) || !process.env.GEMINI_API_KEY) {
@@ -855,7 +874,9 @@ export default async (req) => {
         const q = (k) => (req.method === "GET" ? url.searchParams.get(k) : body[k]);
         const text = q("text");
         const img = req.method === "POST" && body.image ? { data: body.image, media_type: body.mime || "image/jpeg" } : null;
-        const msg = await chat(text, { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake"), image: img });
+        // 螢幕畫面（Vesper App 的「Vesper 看著回答」送來）：frames = [{data, ago}]（最多 4 張），heard = 影片聲音轉的文字
+        const frames = req.method === "POST" && Array.isArray(body.frames) ? body.frames.slice(-4).map((f) => ({ data: String(f.data || ""), ago: Number(f.ago) || 0 })) : [];
+        const msg = await chat(text, { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake"), image: img, frames, heard: body.heard });
         // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
         let v = (await store().get("voice", { type: "json" })) || {};
         // 語音伺服器（Colab）關掉時不給 audio，免得捷徑卡在連不到的網址、後面的動作都沒做
