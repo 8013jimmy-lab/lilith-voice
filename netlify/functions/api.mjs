@@ -487,8 +487,32 @@ async function saveMemory(items) {
     mem = mem.filter((m) => m.fact !== fact);
     mem.push({ fact, level: LEVELS.includes(it.level) ? it.level : "喜好", at: new Date().toISOString() });
   }
-  await store().setJSON("memory", prune(mem, 500));
+  await store().setJSON("memory", prune(mem, 3000));
   console.log("memory saved:", items.map((i) => i.fact).join(" | "));
+}
+
+// 字詞重疊打分：中文用二字詞、英文用單字。挑分數最高的 topK，再補最近 recentN 條
+function grams(str) {
+  const t = String(str || "").toLowerCase();
+  const g = new Set();
+  for (const w of t.match(/[a-z0-9]{2,}/g) || []) g.add(w);
+  const zh = t.replace(/[^\u4e00-\u9fff]+/g, " ").split(" ").filter(Boolean);
+  for (const seg of zh) for (let i = 0; i < seg.length - 1; i++) g.add(seg.slice(i, i + 2));
+  return g;
+}
+const STOP = new Set(["他的", "他在", "他是", "他會", "他很", "喜歡", "一個", "這個", "那個", "什麼", "我們", "你們", "現在", "今天", "可以", "沒有", "不是", "就是"]);
+function recallMemories(arr, query, topK, recentN) {
+  const q = grams(query);
+  for (const w of STOP) q.delete(w);
+  const scored = arr.map((m, i) => {
+    let sc = 0;
+    for (const g of grams(m.fact)) if (q.has(g)) sc += g.length > 2 ? 2 : 1;
+    return { m, i, sc };
+  });
+  const top = scored.filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc || b.i - a.i).slice(0, topK);
+  const chosen = new Set(top.map((x) => x.i));
+  for (let i = arr.length - 1, n = 0; i >= 0 && n < recentN; i--) if (!chosen.has(i)) { chosen.add(i); n++; }
+  return arr.filter((_, i) => chosen.has(i));
 }
 
 async function forgetMemory(items) {
@@ -577,11 +601,18 @@ async function chat(text, opts = {}) {
   const fmtLv = (groups) => groups.map(([l, v]) => `［${l}］\n- ${v.join("\n- ")}`).join("\n");
   const persona = (await getPersona()) + (traitArr.length ? `\n\n【你自己（他一點一點幫你補上的，比上面的設定新，衝突時以這裡為準）】\n${fmtLv(byLevel(traitArr, "trait"))}` : "");
   const memArr = ((await store().get("memory", { type: "json" })) || []).filter((m) => m.fact);
-  const memory = memArr.map((m) => m.fact);
-  const memRule = memory.length
-    ? `\n\n【你記得關於他的事（以這裡為準，比聊天紀錄新；背景最重要）】\n${fmtLv(byLevel(memArr, "fact"))}\n時間用台北時區只是時區，不代表他住在台北；地點、天氣、附近的店，以他住的地方為準。`
+  // 按需回想：背景、習慣一直帶著（放在快取裡）；喜好、雜事只挑跟現在聊的有關的，加上最近幾條
+  const core = memArr.filter((m) => ["背景", "習慣"].includes(m.level));
+  const rest = memArr.filter((m) => !["背景", "習慣"].includes(m.level));
+  const recallQuery = [text, ...history.slice(-5, -1).map((m) => m.text || "")].join(" ");
+  const picked = recallMemories(rest, recallQuery, 30, 10);
+  const memRule = core.length
+    ? `\n\n【你記得關於他的事（以這裡為準，比聊天紀錄新；背景最重要）】\n${fmtLv(byLevel(core, "fact"))}\n時間用台北時區只是時區，不代表他住在台北；地點、天氣、附近的店，以他住的地方為準。`
     : "\n\n時間用台北時區只是時區，不代表他住在台北。";
-  const system = persona + memRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + briefRule;
+  const recallRule = picked.length
+    ? `\n\n【這時候想起來的、關於他的其他事】\n${fmtLv(byLevel(picked, "fact"))}\n（你還記得更多，只是現在沒想起來；不確定的事別亂編，可以問他。）`
+    : "";
+  const system = persona + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + briefRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
@@ -908,7 +939,7 @@ export default async (req) => {
       if (req.method === "POST") {
         const b = await req.json().catch(() => ({}));
         const list = (Array.isArray(b.memory) ? b.memory : []).map((f) => ({ fact: String(f.fact ?? f).slice(0, 120), level: LEVELS.includes(f.level) ? f.level : "喜好", at: new Date().toISOString() }));
-        await store().setJSON("memory", prune(list, 500));
+        await store().setJSON("memory", prune(list, 3000));
       }
       return json((await store().get("memory", { type: "json" })) || []);
     }
@@ -926,7 +957,7 @@ export default async (req) => {
       const tr = (await store().get("traits", { type: "json" })) || [];
       const me = (await store().get("memory", { type: "json" })) || [];
       const show = (arr, key) => byLevel(arr, key).map(([l, v]) => `［${l}］\n${v.map((x) => "・" + x).join("\n")}`).join("\n") || "（還沒有）";
-      return json({ text: `【她自己】（${tr.length}/200）\n${show(tr, "trait")}\n\n【關於你】（${me.length}/500）\n${show(me, "fact")}` });
+      return json({ text: `【她自己】（${tr.length}/200）\n${show(tr, "trait")}\n\n【關於你】（${me.length}/3000）\n${show(me, "fact")}` });
     }
     if (route === "song") {
       const link = url.searchParams.get("url") || (req.method === "POST" ? (await req.json().catch(() => ({}))).url : "");
