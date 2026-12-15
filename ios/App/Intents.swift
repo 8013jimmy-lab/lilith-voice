@@ -51,7 +51,15 @@ struct SpeakAndPlayIntent: AudioPlaybackIntent {
         guard !clean.isEmpty else { throw VoiceError.badOutput("捷徑給的文字是空的（「文字」欄選錯變數了嗎？）") }
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         let r = try await Isla.shared.speak(clean, background: !active)
-        try await IslaPlayer.shared.play(r.url)
+        do {
+            try await IslaPlayer.shared.play(r.url)
+        } catch {
+            // 背景搶不到聲音（例如 YouTube Music 正在播）→ 改用通知音效念（這時通知是有聲音的）
+            print("[Isla] 直接播放失敗：\(error)，改用通知音效")
+            let secs = try await NotifySound.post(r.samples, sr: r.sr, text: clean)
+            if waitUntilDone { try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000)) }
+            return .result()
+        }
         // 開著遊戲（例如寶可夢）時通知音效會被吃掉，用這個直接播；等她講完再讓捷徑往下（免得馬上又開始聽寫）
         if waitUntilDone {
             let secs = Double(r.samples.count) / Double(max(r.sr, 1))
