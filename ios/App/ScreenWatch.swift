@@ -47,13 +47,14 @@ enum ScreenWatch {
     }
 
     /// 帶著最近的畫面問 Vesper；回傳 /api/chat 的整份 JSON
-    static func ask(_ text: String) async throws -> [String: Any] {
+    static func ask(_ text: String, ctx: String = "") async throws -> [String: Any] {
         let s = Settings.shared
         guard !s.password.isEmpty, let url = URL(string: s.siteURL.trimmingCharacters(in: .whitespaces) + "/api/chat") else {
             throw VoiceError.badOutput("Vesper App 裡還沒填網站密碼")
         }
         let frames = ScreenShared.recentFrames()
         var body: [String: Any] = ["text": text]
+        if !ctx.isEmpty { body["ctx"] = ctx }   // 主捷徑原本放在網址 &ctx= 的東西
         if !frames.isEmpty {
             body["frames"] = frames.map { ["data": $0.0.base64EncodedString(), "ago": Int($0.1.rounded())] }
             if let heard = await heardText(), !heard.isEmpty { body["heard"] = heard }
@@ -94,6 +95,9 @@ struct WatchAskIntent: AppIntent {
     @Parameter(title: "文字", default: "")
     var text: String
 
+    @Parameter(title: "情境（ctx）", default: "")
+    var ctx: String
+
     @Parameter(title: "念出來", default: true)
     var speak: Bool
 
@@ -102,6 +106,7 @@ struct WatchAskIntent: AppIntent {
 
     static var parameterSummary: some ParameterSummary {
         Summary("讓 Vesper 看著畫面回答 \(\.$text)") {
+            \.$ctx
             \.$speak
             \.$fullJSON
         }
@@ -112,7 +117,7 @@ struct WatchAskIntent: AppIntent {
         if clean.isEmpty && ScreenShared.recentFrames().isEmpty {
             throw VoiceError.badOutput("還沒開始螢幕廣播：控制中心長按錄影鍵，選 Vesper，按開始廣播")
         }
-        let json = try await ScreenWatch.ask(clean)
+        let json = try await ScreenWatch.ask(clean, ctx: ctx.trimmingCharacters(in: .whitespacesAndNewlines))
         let reply = json["text"] as? String ?? ""
         if speak, !reply.isEmpty {
             let active = await MainActor.run { UIApplication.shared.applicationState == .active }
