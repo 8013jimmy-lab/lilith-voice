@@ -33,6 +33,7 @@ struct ContentView: View {
     @State private var speedLines = SpeedLog.lines
     @State private var useANE = Settings.shared.useANE
     @State private var aneStatus = ""
+    @State private var aneSteps: [ANEStep] = []
     @State private var aneBusy = false
 
     var body: some View {
@@ -80,6 +81,7 @@ struct ContentView: View {
                         .onChange(of: useANE) { _, on in Settings.shared.useANE = on }
                     Button(aneBusy ? "準備中…" : "準備神經引擎") { Task { await prepareANE() } }
                         .disabled(aneBusy)
+                    if !aneSteps.isEmpty { ANEProgressView(steps: aneSteps) }
                     if !aneStatus.isEmpty {
                         Text(aneStatus).font(.footnote).foregroundStyle(.secondary)
                     }
@@ -124,8 +126,12 @@ struct ContentView: View {
         aneBusy = true
         aneStatus = "準備中…手機會變熱，App 先不要關"
         do {
-            let r = try await Isla.shared.prepareANE { msg in
-                Task { @MainActor in aneStatus = msg }
+            aneSteps = []
+            let r = try await Isla.shared.prepareANE { step in
+                Task { @MainActor in
+                    if let i = aneSteps.firstIndex(where: { $0.id == step.id }) { aneSteps[i] = step }
+                    else { aneSteps.append(step) }
+                }
             }
             let summary = r.lines.joined(separator: "\n")
             if r.ok {
@@ -166,5 +172,53 @@ final class NotifyDelegate: NSObject, UNUserNotificationCenterDelegate, @uncheck
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.sound])
+    }
+}
+
+/// 準備神經引擎的進度：一列一種長度，每格一個模型。跑到的那格會轉圈、秒數一直跳
+struct ANEProgressView: View {
+    let steps: [ANEStep]
+
+    private var secs: [Int] {
+        var seen: [Int] = []
+        for s in steps where !seen.contains(s.sec) { seen.append(s.sec) }
+        return seen
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(secs, id: \.self) { sec in
+                    HStack(spacing: 10) {
+                        Text("\(sec) 秒").frame(width: 38, alignment: .leading).foregroundStyle(.secondary)
+                        ForEach(steps.filter { $0.sec == sec }) { s in cell(s, now: ctx.date) }
+                    }
+                }
+                ForEach(steps) { s in
+                    if case .failed(let why, _) = s.state {
+                        Text("✗ \(s.model) \(s.sec) 秒：\(why)").foregroundStyle(.red)
+                    }
+                }
+            }
+            .font(.caption.monospacedDigit())
+        }
+    }
+
+    @ViewBuilder private func cell(_ s: ANEStep, now: Date) -> some View {
+        switch s.state {
+        case .waiting:
+            Text("○ \(s.model)").foregroundStyle(.secondary)
+        case .running(let start):
+            HStack(spacing: 3) {
+                ProgressView().controlSize(.mini)
+                Text("\(s.model) \(Int(now.timeIntervalSince(start)))s").foregroundStyle(.orange)
+            }
+        case .done(let t):
+            Text("✓ \(s.model) \(Int(t))s").foregroundStyle(.green)
+        case .failed(_, let t):
+            Text("✗ \(s.model) \(Int(t))s").foregroundStyle(.red)
+        case .skipped:
+            Text("– \(s.model)").foregroundStyle(.secondary)
+        }
     }
 }

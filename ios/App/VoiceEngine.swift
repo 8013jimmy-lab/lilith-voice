@@ -239,27 +239,32 @@ final class VoiceEngine {
 
     /// 先在前景把每種長度的模型用神經引擎編譯一次（第一次很久），之後背景載入就快了。
     /// 哪個模型神經引擎不支援，就記下來、之後那個模型都用 CPU，不再浪費時間試
-    func prepareANE(progress: (String) -> Void) -> [String] {
+    func prepareANE(progress: (ANEStep) -> Void) -> [String] {
         var models = [("聽內容", contentvecURL), ("音色", voiceURL)]
         if let p = pitchURL { models.append(("音高", p)) }
         let buckets = config.buckets
+        // 先把全部格子列出來（等待中），畫面才看得到總共有哪些
+        for sec in buckets { for (name, _) in models { progress(ANEStep(model: name, sec: sec, state: .waiting)) } }
         var ok = Set<String>(), failed = Set<String>(), lines: [String] = []
-        for (i, sec) in buckets.enumerated() {
-            for (name, url) in models where !failed.contains(name) {
-                progress("準備中 \(i + 1)/\(buckets.count)（\(sec) 秒長度・\(name)）…")
+        for sec in buckets {
+            for (name, url) in models {
+                if failed.contains(name) { progress(ANEStep(model: name, sec: sec, state: .skipped)); continue }
+                let t = Date()
+                progress(ANEStep(model: name, sec: sec, state: .running(t)))
                 let cfg = MLModelConfiguration()
                 cfg.computeUnits = .cpuAndNeuralEngine
                 cfg.functionName = "s\(sec)"
-                let t = Date()
                 do {
                     _ = try MLModel(contentsOf: url, configuration: cfg)
                     ok.insert(url.lastPathComponent + "/s\(sec)")
-                    let secs = String(format: "%.0f", Date().timeIntervalSince(t))
-                    print("[Isla] 神經引擎準備 \(url.lastPathComponent)/s\(sec)，\(secs) 秒")
-                    if i == 0 { lines.append("\(name)：可以（第一個 \(secs) 秒）") }
+                    let secs = Date().timeIntervalSince(t)
+                    print("[Isla] 神經引擎準備 \(url.lastPathComponent)/s\(sec)，\(Int(secs)) 秒")
+                    progress(ANEStep(model: name, sec: sec, state: .done(secs)))
                 } catch {
                     failed.insert(name)
                     print("[Isla] 神經引擎不支援 \(url.lastPathComponent)/s\(sec)：\(error)")
+                    let why = String(error.localizedDescription.prefix(80))
+                    progress(ANEStep(model: name, sec: sec, state: .failed(why, Date().timeIntervalSince(t))))
                     lines.append("\(name)：\(sec) 秒長度不行，這個之後用 CPU")
                 }
             }
@@ -541,4 +546,19 @@ final class VoiceEngine {
             return Int32(mel.rounded(.toNearestOrEven))
         }
     }
+}
+
+/// 準備神經引擎時，每個模型、每種長度的一格
+struct ANEStep: Sendable, Identifiable {
+    enum State: Sendable {
+        case waiting
+        case running(Date)
+        case done(Double)
+        case failed(String, Double)
+        case skipped
+    }
+    let model: String
+    let sec: Int
+    var state: State
+    var id: String { model + "/\(sec)" }
 }
