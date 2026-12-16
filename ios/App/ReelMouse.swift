@@ -5,7 +5,6 @@
 import AppIntents
 import CoreBluetooth
 import SwiftUI
-import UIKit
 
 enum ReelMouseError: LocalizedError {
     case bluetoothOff, unauthorized, unsupported, timeout
@@ -230,82 +229,6 @@ final class ReelMouse: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate,
     }
 }
 
-// MARK: 沒滑過去就再滑一次（要開著螢幕直播）
-
-extension ReelMouse {
-    /// 畫面變化低於這個值就當作沒滑過去（0～1，每個點平均亮度差）。可以從 App 的「滑 Reels」區塊看實際數字來調
-    static var unchangedBelow: Double {
-        get { UserDefaults.standard.object(forKey: "reelUnchangedBelow") as? Double ?? 0.06 }
-        set { UserDefaults.standard.set(newValue, forKey: "reelUnchangedBelow") }
-    }
-
-    /// 最近一次比對的結果，給 App 畫面顯示
-    static var lastCheck: String {
-        get { UserDefaults.standard.string(forKey: "reelLastCheck") ?? "" }
-        set { UserDefaults.standard.set(newValue, forKey: "reelLastCheck") }
-    }
-
-    /// 送 next / prev。直播開著時，比對滑之前和之後的畫面，幾乎沒變就再送一次（最多一次）。
-    /// 直播沒開、或等不到新畫面，就跟以前一樣只送一次。回傳有沒有重滑。
-    @discardableResult
-    func swipeWithRetry(_ command: String) async throws -> Bool {
-        guard command == "next" || command == "prev", ScreenWatch.isLive,
-              let before = Self.latestFrame() else {
-            try await send(command)
-            return false
-        }
-        try await send(command)
-        let sentAt = Date().timeIntervalSince1970
-        // OPPO 收到就回應，滑完加上 Reels 換片的動畫大約 1 秒；擴充每 2 秒抽一張，所以最多等 3.5 秒
-        var after: (Data, Double)?
-        while Date().timeIntervalSince1970 - sentAt < 3.5 {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            if let f = Self.latestFrame(), f.1 > before.1, f.1 >= sentAt + 1.0 { after = f; break }
-        }
-        guard let after, let diff = Self.difference(before.0, after.0) else {
-            Self.lastCheck = "沒等到新畫面，沒有比對"
-            return false
-        }
-        let limit = Self.unchangedBelow
-        if diff < limit {
-            Self.lastCheck = String(format: "畫面變化 %.3f（低於 %.3f），再滑了一次", diff, limit)
-            try await send(command)
-            return true
-        }
-        Self.lastCheck = String(format: "畫面變化 %.3f（低於 %.3f 才會再滑）", diff, limit)
-        return false
-    }
-
-    /// 最新一張畫面：(JPEG, 抽到的時間)
-    static func latestFrame() -> (Data, Double)? {
-        guard let d = ScreenShared.dir, let f = ScreenShared.frames().last,
-              let data = try? Data(contentsOf: d.appendingPathComponent(f.file)) else { return nil }
-        return (data, f.t)
-    }
-
-    /// 兩張畫面縮成 24×48 灰階，算每個點平均差多少（0～1）
-    static func difference(_ a: Data, _ b: Data) -> Double? {
-        guard let x = tiny(a), let y = tiny(b), x.count == y.count, !x.isEmpty else { return nil }
-        var sum = 0
-        for i in 0..<x.count { sum += abs(Int(x[i]) - Int(y[i])) }
-        return Double(sum) / Double(x.count) / 255
-    }
-
-    private static func tiny(_ jpeg: Data) -> [UInt8]? {
-        guard let img = UIImage(data: jpeg)?.cgImage else { return nil }
-        let w = 24, h = 48
-        var px = [UInt8](repeating: 0, count: w * h)
-        let ok = px.withUnsafeMutableBytes { buf -> Bool in
-            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-            ctx.interpolationQuality = .medium
-            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
-        }
-        return ok ? px : nil
-    }
-}
-
 // MARK: 給「捷徑」用的動作
 
 /// 捷徑裡：Vesper 回的 action 是 swipe 時，把 command 丟進來（next / prev，也接受「下一支」「上一支」）
@@ -322,12 +245,7 @@ struct ReelSwipeIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        let cmd = Self.normalize(command)
-        if cmd == "next" || cmd == "prev" {
-            try await ReelMouse.shared.swipeWithRetry(cmd)   // 開著直播時，沒滑過去會再滑一次
-        } else {
-            try await ReelMouse.shared.send(cmd)
-        }
+        try await ReelMouse.shared.send(Self.normalize(command))
         return .result()
     }
 
@@ -349,7 +267,6 @@ struct ReelSwipeIntent: AppIntent {
 struct ReelMouseSection: View {
     @State private var status = "OPPO 上的「Vesper 滑鼠」要開著"
     @State private var busy = false
-    @State private var check = ReelMouse.lastCheck
 
     var body: some View {
         Section("滑 Reels（舊 OPPO）") {
@@ -360,9 +277,6 @@ struct ReelMouseSection: View {
             }
             .disabled(busy)
             Text(status).font(.footnote).foregroundStyle(.secondary)
-            if !check.isEmpty {
-                Text("沒滑過去自動重滑（要開著直播）：" + check).font(.footnote).foregroundStyle(.secondary)
-            }
         }
     }
 
@@ -371,14 +285,8 @@ struct ReelMouseSection: View {
         status = "送出中…"
         Task { @MainActor in
             do {
-                if cmd == "next" || cmd == "prev" {
-                    let retried = try await ReelMouse.shared.swipeWithRetry(cmd)
-                    status = "好了：\(label)" + (retried ? "（沒滑過去，再滑了一次）" : "")
-                } else {
-                    try await ReelMouse.shared.send(cmd)
-                    status = "好了：\(label)"
-                }
-                check = ReelMouse.lastCheck
+                try await ReelMouse.shared.send(cmd)
+                status = "好了：\(label)"
             } catch {
                 status = error.localizedDescription
             }
