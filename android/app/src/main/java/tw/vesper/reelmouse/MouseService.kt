@@ -68,8 +68,8 @@ class MouseService : Service() {
     private fun handleCommand(cmd: String): String {
         lastCommand = "${time()} $cmd"
         val err = when (cmd) {
-            "next", "下一支" -> mouse.next()
-            "prev", "previous", "上一支" -> mouse.prev()
+            "next", "up", "下一支", "往上", "往上滑" -> mouse.next()
+            "prev", "previous", "down", "上一支", "往下", "往下滑" -> mouse.prev()
             "center", "home" -> mouse.center()
             "throw", "丟球" -> mouse.throwBall()
             "ok", "確定" -> mouse.ok()

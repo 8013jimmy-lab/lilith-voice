@@ -101,7 +101,7 @@ class Prefs(context: Context) {
         get() = sp.getInt("homeYPct", 88)
         set(v) = sp.edit().putInt("homeYPct", v).apply()
 
-    // ───── 錄下來的手勢（下一支／上一支） ─────
+    // ───── 錄下來的手勢（往上滑／往下滑） ─────
     /** 錄的動作 name 是 "next" 或 "prev"；null 表示沒錄，用上面的拖曳設定 */
     fun gesture(name: String): Gesture? = Gesture.decode(sp.getString("gesture_$name", null))
 

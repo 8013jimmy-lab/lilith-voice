@@ -96,7 +96,7 @@ class MainActivity : Activity() {
 
         col.addView(header("中心點"))
         col.addView(TextView(this).apply {
-            text = "游標平常停在這裡，下一支、上一支都從這裡開始。按「回中心點」，用箭頭移到你要的位置，再按「📍 設成中心點」。"
+            text = "游標平常停在這裡，往上滑、往下滑都從這裡開始。按「回中心點」，用箭頭移到你要的位置，再按「📍 設成中心點」。"
             textSize = 14f
         })
         col.addView(row(button("回中心點（偏掉時按）") { withMouse { it.center() } }))
@@ -121,10 +121,10 @@ class MainActivity : Activity() {
         ))
 
 
-        col.addView(header("試試看（打開 IG Reels 再按）"))
+        col.addView(header("試試看（打開 IG Reels 或 Threads 再按）"))
         col.addView(row(
-            button("⬆︎ 下一支") { withMouse { it.next() } },
-            button("⬇︎ 上一支") { withMouse { it.prev() } },
+            button("⬆︎ 往上滑") { withMouse { it.next() } },
+            button("⬇︎ 往下滑") { withMouse { it.prev() } },
         ))
 
         // 其他設定都收在這裡，平常不用動
@@ -158,16 +158,16 @@ class MainActivity : Activity() {
             button("✖️ 關掉") { withMouse { it.close() } },
         ))
 
-        adv.addView(header("錄動作（下一支／上一支照你滑的方式重播）"))
+        adv.addView(header("錄動作（往上滑／往下滑照你滑的方式重播）"))
         gestureInfo = TextView(this).apply { textSize = 14f }
         adv.addView(gestureInfo)
         adv.addView(row(
-            button("✍️ 錄下一支") { recordGesture("next", "下一支") },
-            button("✍️ 錄上一支") { recordGesture("prev", "上一支") },
+            button("✍️ 錄往上滑") { recordGesture("next", "往上滑") },
+            button("✍️ 錄往下滑") { recordGesture("prev", "往下滑") },
         ))
         adv.addView(row(
-            button("清掉下一支") { prefs.setGesture("next", null); showGestureInfo(); toast("下一支改回用拖曳") },
-            button("清掉上一支") { prefs.setGesture("prev", null); showGestureInfo(); toast("上一支改回用拖曳") },
+            button("清掉往上滑") { prefs.setGesture("next", null); showGestureInfo(); toast("往上滑改回用拖曳") },
+            button("清掉往下滑") { prefs.setGesture("prev", null); showGestureInfo(); toast("往下滑改回用拖曳") },
         ))
         showGestureInfo()
 
@@ -243,7 +243,7 @@ class MainActivity : Activity() {
             val g = prefs.gesture(name) ?: return "$label：沒錄，用拖曳設定"
             return "$label：重播錄的動作（${g.durationMs} 毫秒）"
         }
-        gestureInfo.text = line("next", "⬆︎ 下一支") + "\n" + line("prev", "⬇︎ 上一支")
+        gestureInfo.text = line("next", "⬆︎ 往上滑") + "\n" + line("prev", "⬇︎ 往下滑")
     }
 
     /** 全螢幕錄製畫面：這支 OPPO 的螢幕當作 iPhone 的螢幕，用手指滑一次 */
@@ -252,7 +252,7 @@ class MainActivity : Activity() {
         val d = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         var recorded: Gesture? = null
         val info = TextView(this).apply {
-            text = "把這個畫面當成 iPhone 螢幕，像在 IG Reels 上「$label」那樣滑一次。\n會從黃點（中心點）開始重播，所以只看你怎麼滑，從哪裡開始滑都可以。滑完可以重滑，滿意再按儲存。"
+            text = "把這個畫面當成 iPhone 螢幕，像在 iPhone 上「$label」那樣用手指滑一次。\n會從黃點（中心點）開始重播，所以只看你怎麼滑，從哪裡開始滑都可以。滑完可以重滑，滿意再按儲存。"
             textSize = 15f
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(dp(16), dp(8), dp(16), dp(8))

@@ -231,13 +231,13 @@ final class ReelMouse: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate,
 
 // MARK: 給「捷徑」用的動作
 
-/// 捷徑裡：Vesper 回的 action 是 swipe 時，把 command 丟進來（next / prev，也接受「下一支」「上一支」）
+/// 捷徑裡：Vesper 回的 action 是 swipe 時，把 command 丟進來（next = 往上滑、prev = 往下滑；也接受 up / down、「往上」「往下」「下一支」「上一支」）
 struct ReelSwipeIntent: AppIntent {
     static let title: LocalizedStringResource = "Vesper 滑 Reels"
-    static let description = IntentDescription("叫舊 OPPO 假裝藍牙滑鼠，在 IG Reels 往上滑（下一支）或往下滑（上一支）。")
+    static let description = IntentDescription("叫舊 OPPO 假裝藍牙滑鼠，往上滑（Reels 下一支、Threads 往下看）或往下滑（上一支）。")
     static let openAppWhenRun: Bool = false
 
-    @Parameter(title: "動作", description: "next（下一支）、prev（上一支）、center（游標歸位）、throw（寶可夢丟球）、ok（按確定）或 close（按 X）", default: "next")
+    @Parameter(title: "動作", description: "next（往上滑）、prev（往下滑）、center（游標歸位）、throw（寶可夢丟球）、ok（按確定）或 close（按 X）", default: "next")
     var command: String
 
     static var parameterSummary: some ParameterSummary {
@@ -256,6 +256,9 @@ struct ReelSwipeIntent: AppIntent {
         if t == "ok" || t.contains("確定") || t.contains("確認") { return "ok" }
         if t == "close" || t == "x" || t.contains("關") || t.contains("逃") { return "close" }
         if t.contains("throw") || t.contains("丟") || t.contains("球") { return "throw" }
+        // 往上滑 = next、往下滑 = prev（要在下面「上」的判斷之前，不然「往上」會被當成上一支）
+        if t == "up" || t.contains("往上") { return "next" }
+        if t == "down" || t.contains("往下") { return "prev" }
         if t.contains("prev") || t.contains("上") || t.contains("back") { return "prev" }
         if t.contains("center") || t.contains("home") || t.contains("歸位") { return "center" }
         return "next"
@@ -269,10 +272,10 @@ struct ReelMouseSection: View {
     @State private var busy = false
 
     var body: some View {
-        Section("滑 Reels（舊 OPPO）") {
+        Section("往上／往下滑（舊 OPPO）") {
             HStack {
-                Button("⬆︎ 下一支") { run("next", "下一支") }.buttonStyle(.bordered)
-                Button("⬇︎ 上一支") { run("prev", "上一支") }.buttonStyle(.bordered)
+                Button("⬆︎ 往上滑") { run("next", "往上滑") }.buttonStyle(.bordered)
+                Button("⬇︎ 往下滑") { run("prev", "往下滑") }.buttonStyle(.bordered)
                 Button("歸位") { run("center", "游標歸位") }.buttonStyle(.bordered)
             }
             .disabled(busy)

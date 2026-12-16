@@ -73,7 +73,7 @@ class HidMouse(
     // 游標就回到中心點，不用每次都跑去角落。
     // 只有剛連上 iPhone、或按「回中心點」時，才會先推到左下角撞牆歸零，再移到中心點。
 
-    /** 下一支：有錄動作就重播錄的；沒有就按住往上拖 */
+    /** 往上滑（Reels 下一支、Threads 往下看）：有錄動作就重播錄的；沒有就按住往上拖 */
     fun next() = enqueue("next") {
         fromCenter {
             val g = prefs.gesture("next")
@@ -81,7 +81,7 @@ class HidMouse(
         }
     }
 
-    /** 上一支：有錄動作就重播錄的；沒有就按住往下拖 */
+    /** 往下滑（Reels 上一支）：有錄動作就重播錄的；沒有就按住往下拖 */
     fun prev() = enqueue("prev") {
         fromCenter {
             val g = prefs.gesture("prev")

@@ -7,8 +7,8 @@ import java.util.UUID
  * iOS 那邊的 ios/App/ReelMouse.swift 用的是同一組 UUID，改的話兩邊要一起改。
  *
  * 指令：把 UTF-8 文字寫進 COMMAND 特徵值
- *   "next"   下一支（有在 OPPO 錄動作就重播錄的，不然按住往上拖）
- *   "prev"   上一支（有錄就重播錄的，不然按住往下拖）
+ *   "next"   往上滑／下一支，也接受 "up"（有在 OPPO 錄動作就重播錄的，不然按住往上拖）
+ *   "prev"   往下滑／上一支，也接受 "down"（有錄就重播錄的，不然按住往下拖）
  *   "center" 游標歸位（不點擊）
  *   "throw"  寶可夢丟球（游標到底部中間的寶貝球，按住快速往上甩）
  *   "throw:x,y,p" 從 (x, y) 的寶貝球甩出去，p 是力道倍數（她看畫面決定）
