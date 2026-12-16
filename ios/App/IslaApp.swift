@@ -129,7 +129,11 @@ struct ContentView: View {
             aneSteps = []
             let r = try await Isla.shared.prepareANE { step in
                 Task { @MainActor in
-                    if let i = aneSteps.firstIndex(where: { $0.id == step.id }) { aneSteps[i] = step }
+                    if let i = aneSteps.firstIndex(where: { $0.id == step.id }) {
+                        // 晚到的「等待中」不要蓋掉已經在跑或跑完的
+                        if case .waiting = step.state { return }
+                        aneSteps[i] = step
+                    }
                     else { aneSteps.append(step) }
                 }
             }
