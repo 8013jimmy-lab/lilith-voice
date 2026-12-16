@@ -25,7 +25,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var playDone: CheckedContinuation<Void, Never>?
     private var session: Task<Void, Never>?
     private var sessionID: UUID?
-    private let engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
     private var recTask: SFSpeechRecognitionTask?
     private var lBest = "", lLast = Date(), lFinal = false
     private var tapped = false
@@ -95,8 +95,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         phase = phase == .greeting ? .greeting : .speaking
         do {
             let url = try await voice(text, cacheable: cacheable)
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-            try AVAudioSession.sharedInstance().setActive(true)
+            try Self.talkSession()
             let p = try AVAudioPlayer(contentsOf: url)
             p.isMeteringEnabled = true
             p.delegate = self
@@ -172,19 +171,23 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// 開麥克風辨識（台灣中文）。講完停 1.3 秒就送出；一開始 firstWait 秒都沒聲音就回 nil
     private func listen(firstWait: Double) async -> String? {
         guard await askPermissions(), let rec = SFSpeechRecognizer(locale: Locale(identifier: "zh-TW")), rec.isAvailable else { return nil }
-        do {
-            let s = AVAudioSession.sharedInstance()
-            try s.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .duckOthers, .allowBluetoothA2DP])
-            try s.setActive(true)
-        } catch { note = "麥克風打不開：\(error.localizedDescription)"; return nil }
+        do { try Self.talkSession() } catch { note = "麥克風打不開：\(error.localizedDescription)"; return nil }
+        // 剛念完的聲音放掉，硬體切好再開麥克風
+        player = nil
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        if Task.isCancelled { return nil }
 
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
+        // 每次都用新的 AVAudioEngine，才會拿到切換後的麥克風格式
+        stopListening()
+        let engine = AVAudioEngine()
+        self.engine = engine
         let input = engine.inputNode
         let fmt = input.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { note = "找不到麥克風"; return nil }
-        if tapped { input.removeTap(onBus: 0) }
+        let hw = input.inputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0, hw.sampleRate == fmt.sampleRate else { note = "找不到麥克風"; return nil }
         Self.tap(input, fmt, req)
         tapped = true
         engine.prepare()
@@ -212,6 +215,15 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return best.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// 整段對話都用同一種音訊模式（能播也能錄），中途不切換，麥克風才不會出錯
+    private static func talkSession() throws {
+        let s = AVAudioSession.sharedInstance()
+        if s.category != .playAndRecord {
+            try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers, .allowBluetoothA2DP])
+        }
+        try s.setActive(true)
+    }
+
     // 這兩個回呼在聲音／辨識的執行緒上跑，不能綁在主執行緒
     nonisolated private static func tap(_ input: AVAudioInputNode, _ fmt: AVAudioFormat, _ req: SFSpeechAudioBufferRecognitionRequest) {
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in req.append(buf) }
@@ -225,8 +237,12 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func stopListening() {
-        if engine.isRunning { engine.stop() }
-        if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
+        if let engine {
+            if engine.isRunning { engine.stop() }
+            if tapped { engine.inputNode.removeTap(onBus: 0) }
+        }
+        tapped = false
+        engine = nil
         recTask?.cancel(); recTask = nil
     }
 
