@@ -6,8 +6,13 @@ import Combine
 import SwiftUI
 
 @MainActor
-final class Ambience {
+final class Ambience: ObservableObject {
     static let shared = Ambience()
+
+    /// 設定頁看得到的狀態，找不到聲音時用來查原因
+    @Published private(set) var status = "還沒啟動"
+    private var lastError = ""
+    private var testUntil: Date?
 
     private let engine = AVAudioEngine()
     private let bgm = AVAudioPlayerNode()
@@ -35,12 +40,39 @@ final class Ambience {
         wanted = false
         if running { engine.pause() }
         running = false
+        refreshStatus()
+    }
+
+    /// 設定頁「試聽雨聲」：不管天氣，大雨 5 秒
+    func test() {
+        testUntil = Date().addingTimeInterval(5)
+        start()
+        if let l = last { update(weather: l.weather, night: l.night, t: l.t, talk: .idle) }
+        else { update(weather: WeatherNow(), night: 0, t: 0, talk: .idle) }
+    }
+
+    func refreshStatus() {
+        let s = AVAudioSession.sharedInstance()
+        var parts: [String] = []
+        parts.append(running && engine.isRunning ? "引擎播放中" : (built ? "引擎沒在跑" : "引擎還沒建立"))
+        if !lastError.isEmpty { parts.append("錯誤：" + lastError) }
+        if Self.bgmURL == nil { parts.append("找不到 VesperBGM") }
+        else if bgmFile == nil { parts.append("VesperBGM 讀不出來") }
+        else { parts.append(bgm.isPlaying ? "音樂播放中" : "音樂沒在播") }
+        let d = UserDefaults.standard
+        parts.append(String(format: "天氣聲 %@ %.0f%%、音樂 %@ %.0f%%",
+                            (d.object(forKey: "ambOn") as? Bool ?? true) ? "開" : "關", (d.object(forKey: "ambVolume") as? Double ?? 0.6) * 100,
+                            (d.object(forKey: "bgmOn") as? Bool ?? true) ? "開" : "關", (d.object(forKey: "bgmVolume") as? Double ?? 0.35) * 100))
+        if let st = state { parts.append(String(format: "雨 %.2f 風 %.2f 夜 %.2f 總音量 %.2f", st.rain, st.wind, st.night, st.master)) }
+        parts.append("模式 \(s.category.rawValue.replacingOccurrences(of: "AVAudioSessionCategory", with: ""))、手機音量 \(Int(s.outputVolume * 100))%")
+        let text = parts.joined(separator: "\n")
+        if text != status { status = text }
     }
 
     private func build() {
         guard !built else { return }
         built = true
-        try? AVAudioSession.sharedInstance().setActive(true)
+        do { try AVAudioSession.sharedInstance().setActive(true) } catch { lastError = "啟用聲音：\(error.localizedDescription)" }
         let hw = engine.outputNode.outputFormat(forBus: 0).sampleRate
         let rate = hw > 0 ? hw : 44100
         guard let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else { return }
@@ -62,17 +94,29 @@ final class Ambience {
                 self?.run()
             }
         }
+        // 來電、別的 App 搶走聲音之後接回來
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.running = false
+                self?.run()
+            }
+        }
     }
 
     private func run() {
-        guard wanted, built, !running, state != nil else { return }
-        try? AVAudioSession.sharedInstance().setActive(true)
+        defer { refreshStatus() }
+        guard wanted, built, state != nil else { return }
+        if running && engine.isRunning { return }
+        do { try AVAudioSession.sharedInstance().setActive(true) } catch { lastError = "啟用聲音：\(error.localizedDescription)" }
         engine.prepare()
-        do { try engine.start() } catch { return }
+        do { try engine.start() } catch { lastError = "引擎：\(error.localizedDescription)"; running = false; return }
+        lastError = ""
         running = true
-        if let f = bgmFile, !bgm.isPlaying {
-            bgm.stop()
-            for _ in 0..<200 { bgm.scheduleFile(f, at: nil) }   // 排 200 次＝一直重複
+        if let f = bgmFile {
+            if !bgm.isPlaying {
+                bgm.stop()
+                for _ in 0..<200 { bgm.scheduleFile(f, at: nil) }   // 排 200 次＝一直重複
+            }
             bgm.play()
         }
     }
@@ -80,7 +124,10 @@ final class Ambience {
     /// 主畫面每秒叫一次；她說話或聽你講的時候也會叫
     func update(weather w: WeatherNow, night: Double, t: Double, talk: Talk.Phase) {
         last = (w, night, t)
+        if wanted && !(running && engine.isRunning) { running = false; run() }
+        defer { refreshStatus() }
         guard let st = state else { return }
+        let testing = (testUntil ?? .distantPast) > Date()
         let d = UserDefaults.standard
         let on = d.object(forKey: "ambOn") as? Bool ?? true
         let vol = d.object(forKey: "ambVolume") as? Double ?? 0.6
@@ -92,10 +139,10 @@ final class Ambience {
         case .listening, .thinking: duck = 0.1      // 麥克風開著，盡量安靜
         case .greeting, .speaking: duck = 0.3
         }
-        st.rain = Float(w.rain)
+        st.rain = Float(testing ? 1 : w.rain)
         st.wind = Float(max(0.08, w.windiness, w.rain * 0.3, w.thunder ? 0.4 : 0))
         st.night = Float(night)
-        st.master = Float(on ? vol * duck : 0)
+        st.master = Float(testing ? 0.8 : (on ? vol * duck : 0))
         bgm.volume = Float(bOn ? bVol * duck : 0)
         // 雷聲：跟畫面上的閃電同一組時間，閃完 1～4 秒才傳過來
         if w.thunder {

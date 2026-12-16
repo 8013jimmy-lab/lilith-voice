@@ -24,6 +24,7 @@ struct SettingsView: View {
     @AppStorage("homePreview") private var homePreview = false
     @AppStorage("homePreviewHour") private var homePreviewHour = 18.5
     @AppStorage("homePreviewWeather") private var homePreviewWeather = "real"
+    @ObservedObject private var ambience = Ambience.shared
     @AppStorage("ambOn") private var ambOn = true
     @AppStorage("ambVolume") private var ambVolume = 0.6
     @AppStorage("bgmOn") private var bgmOn = true
@@ -80,6 +81,9 @@ struct SettingsView: View {
                             Text("還沒放音樂檔：把檔案改名 VesperBGM（m4a 或 mp3）拖進 Xcode，勾 Vesper App").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
+                    Button("試聽雨聲 5 秒") { Ambience.shared.test() }
+                    Text("背景音：" + ambience.status).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .onAppear { ambience.refreshStatus() }
                 } header: { Text("主畫面") } footer: {
                     Text("窗戶朝向決定太陽、月亮、金星從窗戶哪邊出現。預覽只是讓你看不同時間和天氣的樣子，關掉就回到現在的台中。")
                 }
