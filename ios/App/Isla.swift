@@ -50,7 +50,7 @@ actor Isla {
         cleanOld(except: url)
         let f = { (a: Date, b: Date) in String(format: "%.1f", b.timeIntervalSince(a)) }
         return Result(url: url, seconds: Double(out.count) / Double(e.config.sr),
-                      timing: "載入模型 \(f(t0, t1)) 秒・底聲 \(f(t1, t2)) 秒・換聲 \(f(t2, t3)) 秒（\(e.unitsName)）",
+                      timing: "載入模型 \(f(t0, t1)) 秒・底聲 \(f(t1, t2)) 秒・換聲 \(f(t2, t3)) 秒（\(e.unitsName)：\(e.breakdown)）",
                       samples: out, sr: e.config.sr)
     }
 

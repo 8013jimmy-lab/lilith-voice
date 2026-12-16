@@ -115,7 +115,7 @@ final class VoiceEngine {
 
     /// 16kHz 單聲道的聲音 → Isla 的聲音（取樣率 config.sr）
     func convert(_ audio16: [Float], indexRate: Float = 0.75, pitchShift: Double = 0) throws -> [Float] {
-        usedModels.removeAll(); usedANE.removeAll()
+        usedModels.removeAll(); usedANE.removeAll(); stageRun.removeAll(); stageLoad.removeAll()
         let maxLen = maxSeconds * Self.sr16
         guard audio16.count > maxLen else { return try convertOne(audio16, indexRate: indexRate, pitchShift: pitchShift) }
         // 太長就平均切段，各自換聲再接起來
@@ -154,6 +154,7 @@ final class VoiceEngine {
             "audio": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: xin, shape: [1, xin.count])),
         ]))
         guard let fv = cvOut.featureValue(for: "feats")?.multiArrayValue else { throw VoiceError.badOutput("feats") }
+        stageRun["聽內容", default: 0] += Date().timeIntervalSince(t0)
         print("[Isla] ContentVec \(String(format: "%.1f", Date().timeIntervalSince(t0))) 秒")
         let featsArr = MLShapedArray<Float>(converting: fv)
         guard featsArr.shape.count == 3 else { throw VoiceError.badOutput("feats \(featsArr.shape)") }
@@ -190,6 +191,7 @@ final class VoiceEngine {
             "noise": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: noise, shape: [1, config.inter, T])),
             "har": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: har, shape: [1, 1, T * config.upp])),
         ]))
+        stageRun["音色", default: 0] += Date().timeIntervalSince(t0)
         print("[Isla] 音色 \(String(format: "%.1f", Date().timeIntervalSince(t0))) 秒")
         guard let av = out.featureValue(for: "audio")?.multiArrayValue else { throw VoiceError.badOutput("audio") }
         var wav = Array(MLShapedArray<Float>(converting: av).scalars.prefix(pLen * config.upp))
@@ -224,6 +226,22 @@ final class VoiceEngine {
     static var aneOK: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: "aneOK") ?? []) }
         set { UserDefaults.standard.set(Array(newValue), forKey: "aneOK") }
+    }
+
+    /// 上一次換聲每個模型花的秒數（跑、載入分開），速度紀錄要列
+    private var stageRun: [String: Double] = [:]
+    private var stageLoad: [String: Double] = [:]
+    private func stageName(_ url: URL) -> String {
+        url == contentvecURL ? "聽內容" : (url == voiceURL ? "音色" : "音高")
+    }
+    /// 例如「聽內容 1.2・音色 2.0（載入 0.8）・音高 0.4」
+    var breakdown: String {
+        let f = { (x: Double) in String(format: "%.1f", x) }
+        return ["聽內容", "音色", "音高"].compactMap { n -> String? in
+            guard let r = stageRun[n] else { return nil }
+            let l = stageLoad[n] ?? 0
+            return l >= 0.05 ? "\(n) \(f(r))（載入 \(f(l))）" : "\(n) \(f(r))"
+        }.joined(separator: "・")
     }
 
     /// 上一次換聲用到的模型，和其中用神經引擎的（速度紀錄要標）
@@ -288,6 +306,7 @@ final class VoiceEngine {
         let t = Date()
         print("[Isla] 載入 \(key)…")
         let m = try MLModel(contentsOf: url, configuration: cfg)
+        stageLoad[stageName(url), default: 0] += Date().timeIntervalSince(t)
         print("[Isla] 載入 \(key) 完成，\(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
         loaded[key] = m
         loadOrder.append(key)
@@ -325,9 +344,11 @@ final class VoiceEngine {
             mel = padded
         }
         let pm = try model(url, function: "s\(sec)")
+        let tp = Date()
         let out = try pm.prediction(from: try Self.provider([
             "mel": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: mel, shape: [1, Self.nMels, T])),
         ]))
+        stageRun["音高", default: 0] += Date().timeIntervalSince(tp)
         guard let hv = out.featureValue(for: "hidden")?.multiArrayValue else { throw VoiceError.badOutput("hidden") }
         let hidden = MLShapedArray<Float>(converting: hv).scalars   // [T * 360]
         return Self.rmvpeDecode(hidden, frames: min(pLen, T))
