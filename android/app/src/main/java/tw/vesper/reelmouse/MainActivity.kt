@@ -94,59 +94,12 @@ class MainActivity : Activity() {
         status = TextView(this).apply { textSize = 15f; setPadding(0, dp(8), 0, dp(8)) }
         col.addView(status)
 
-        col.addView(header("1. 配對和連線"))
-        col.addView(row(
-            button("讓 iPhone 找到我") {
-                startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
-                    .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120))
-            },
-            button("連到 iPhone") { pickHost() },
-        ))
-        col.addView(row(
-            button("開始") { if (askPermissions()) MouseService.start(this) },
-            button("關掉") { MouseService.stop(this) },
-        ))
-
-        col.addView(header("2. 測試（打開 IG Reels 再按）"))
-        col.addView(row(
-            button("⬆︎ 下一支") { withMouse { it.next() } },
-            button("⬇︎ 上一支") { withMouse { it.prev() } },
-            button("回中心點") { withMouse { it.center() } },
-        ))
-
-        col.addView(row(
-            button("🎯 丟球（寶可夢）") { withMouse { it.throwBall() } },
-            button("✅ 確定") { withMouse { it.ok() } },
-            button("✖️ 關掉") { withMouse { it.close() } },
-        ))
-
-        col.addView(header("錄動作（下一支／上一支照你滑的方式重播）"))
-        gestureInfo = TextView(this).apply { textSize = 14f }
-        col.addView(gestureInfo)
-        col.addView(row(
-            button("✍️ 錄下一支") { recordGesture("next", "下一支") },
-            button("✍️ 錄上一支") { recordGesture("prev", "上一支") },
-        ))
-        col.addView(row(
-            button("清掉下一支") { prefs.setGesture("next", null); showGestureInfo(); toast("下一支改回用拖曳") },
-            button("清掉上一支") { prefs.setGesture("prev", null); showGestureInfo(); toast("上一支改回用拖曳") },
-        ))
-        showGestureInfo()
-
-        col.addView(header("校正點擊位置（看游標有沒有停在對的地方）"))
-        col.addView(row(
-            button("移到中間") { withMouse { it.pointAt(0.5f, 0.5f) } },
-            button("移到右上") { withMouse { it.pointAt(0.9f, 0.15f) } },
-            button("移到左下") { withMouse { it.pointAt(0.1f, 0.85f) } },
-            button("移到確定") { withMouse { it.pointAt(prefs.okXPct / 100f, prefs.okYPct / 100f) } },
-            button("移到 X") { withMouse { it.pointAt(prefs.closeXPct / 100f, prefs.closeYPct / 100f) } },
-        ))
-
-        col.addView(row(
-            button("🧭 自動校正（先在 iPhone 打開校正網頁）") { withMouse { it.autoCalibrate() } },
-        ))
-
-        col.addView(header("3. 微調游標位置"))
+        col.addView(header("中心點"))
+        col.addView(TextView(this).apply {
+            text = "游標平常停在這裡，下一支、上一支都從這裡開始。按「回中心點」，用箭頭移到你要的位置，再按「📍 設成中心點」。"
+            textSize = 14f
+        })
+        col.addView(row(button("回中心點（偏掉時按）") { withMouse { it.center() } }))
         col.addView(row(
             button("←") { withMouse { it.nudge(-30, 0) } },
             button("↑") { withMouse { it.nudge(0, -30) } },
@@ -154,7 +107,7 @@ class MainActivity : Activity() {
             button("→") { withMouse { it.nudge(30, 0) } },
         ))
         col.addView(row(
-            button("📍 把游標現在的位置設成中心點") {
+            button("📍 設成中心點") {
                 withMouse { m ->
                     m.setHomeHere { msg ->
                         runOnUiThread {
@@ -167,26 +120,90 @@ class MainActivity : Activity() {
             },
         ))
 
-        col.addView(header("4. 手勢設定"))
-        col.addView(field("dragDistance", "往上／往下拖多遠", prefs.dragDistance))
-        col.addView(field("step", "每一步移動多少（大＝快，最多 127）", prefs.step))
-        col.addView(field("gestureScalePct", "錄的動作放大（%，100 = 照錄的）", prefs.gestureScalePct))
-        col.addView(field("homeXPct", "中心點：左右（%，左 0／右 100）", prefs.homeXPct))
-        col.addView(field("homeYPct", "中心點：上下（%，上 0／下 100）放在寶貝球上", prefs.homeYPct))
-        col.addView(field("okXPct", "確定按鈕：左右（%，左 0／右 100）", prefs.okXPct))
-        col.addView(field("okYPct", "確定按鈕：上下（%，上 0／下 100）", prefs.okYPct))
-        col.addView(field("closeXPct", "X 按鈕：左右（%）", prefs.closeXPct))
-        col.addView(field("closeYPct", "X 按鈕：上下（%）", prefs.closeYPct))
-        col.addView(field("throwDistance", "丟球：往上甩多遠", prefs.throwDistance))
-        col.addView(field("throwStep", "丟球：每一步多少（大＝球飛更遠，最多 127）", prefs.throwStep))
-        col.addView(field("screenW", "校正：最左到最右要多少", prefs.screenW))
-        col.addView(field("screenH", "校正：最底到最頂要多少", prefs.screenH))
-        col.addView(field("tapStep", "點擊時每一步多少（小＝準）", prefs.tapStep))
-        col.addView(button("儲存設定") { saveSettings() })
 
-        col.addView(header("紀錄"))
+        col.addView(header("試試看（打開 IG Reels 再按）"))
+        col.addView(row(
+            button("⬆︎ 下一支") { withMouse { it.next() } },
+            button("⬇︎ 上一支") { withMouse { it.prev() } },
+        ))
+
+        // 其他設定都收在這裡，平常不用動
+        val adv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        col.addView(button("進階設定 ▸") {}.apply {
+            setOnClickListener {
+                val show = adv.visibility != View.VISIBLE
+                adv.visibility = if (show) View.VISIBLE else View.GONE
+                text = if (show) "進階設定 ▾" else "進階設定 ▸"
+            }
+        })
+        col.addView(adv)
+
+        adv.addView(header("配對和連線"))
+        adv.addView(row(
+            button("讓 iPhone 找到我") {
+                startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+                    .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120))
+            },
+            button("連到 iPhone") { pickHost() },
+        ))
+        adv.addView(row(
+            button("開始") { if (askPermissions()) MouseService.start(this) },
+            button("關掉") { MouseService.stop(this) },
+        ))
+
+        adv.addView(header("其他動作"))
+        adv.addView(row(
+            button("🎯 丟球（寶可夢）") { withMouse { it.throwBall() } },
+            button("✅ 確定") { withMouse { it.ok() } },
+            button("✖️ 關掉") { withMouse { it.close() } },
+        ))
+
+        adv.addView(header("錄動作（下一支／上一支照你滑的方式重播）"))
+        gestureInfo = TextView(this).apply { textSize = 14f }
+        adv.addView(gestureInfo)
+        adv.addView(row(
+            button("✍️ 錄下一支") { recordGesture("next", "下一支") },
+            button("✍️ 錄上一支") { recordGesture("prev", "上一支") },
+        ))
+        adv.addView(row(
+            button("清掉下一支") { prefs.setGesture("next", null); showGestureInfo(); toast("下一支改回用拖曳") },
+            button("清掉上一支") { prefs.setGesture("prev", null); showGestureInfo(); toast("上一支改回用拖曳") },
+        ))
+        showGestureInfo()
+
+        adv.addView(header("校正點擊位置（看游標有沒有停在對的地方）"))
+        adv.addView(row(
+            button("移到中間") { withMouse { it.pointAt(0.5f, 0.5f) } },
+            button("移到右上") { withMouse { it.pointAt(0.9f, 0.15f) } },
+            button("移到左下") { withMouse { it.pointAt(0.1f, 0.85f) } },
+            button("移到確定") { withMouse { it.pointAt(prefs.okXPct / 100f, prefs.okYPct / 100f) } },
+            button("移到 X") { withMouse { it.pointAt(prefs.closeXPct / 100f, prefs.closeYPct / 100f) } },
+        ))
+
+        adv.addView(row(
+            button("🧭 自動校正（先在 iPhone 打開校正網頁）") { withMouse { it.autoCalibrate() } },
+        ))
+
+        adv.addView(header("數值設定"))
+        adv.addView(field("dragDistance", "往上／往下拖多遠", prefs.dragDistance))
+        adv.addView(field("step", "每一步移動多少（大＝快，最多 127）", prefs.step))
+        adv.addView(field("gestureScalePct", "錄的動作放大（%，100 = 照錄的）", prefs.gestureScalePct))
+        adv.addView(field("homeXPct", "中心點：左右（%，左 0／右 100）", prefs.homeXPct))
+        adv.addView(field("homeYPct", "中心點：上下（%，上 0／下 100）放在寶貝球上", prefs.homeYPct))
+        adv.addView(field("okXPct", "確定按鈕：左右（%，左 0／右 100）", prefs.okXPct))
+        adv.addView(field("okYPct", "確定按鈕：上下（%，上 0／下 100）", prefs.okYPct))
+        adv.addView(field("closeXPct", "X 按鈕：左右（%）", prefs.closeXPct))
+        adv.addView(field("closeYPct", "X 按鈕：上下（%）", prefs.closeYPct))
+        adv.addView(field("throwDistance", "丟球：往上甩多遠", prefs.throwDistance))
+        adv.addView(field("throwStep", "丟球：每一步多少（大＝球飛更遠，最多 127）", prefs.throwStep))
+        adv.addView(field("screenW", "校正：最左到最右要多少", prefs.screenW))
+        adv.addView(field("screenH", "校正：最底到最頂要多少", prefs.screenH))
+        adv.addView(field("tapStep", "點擊時每一步多少（小＝準）", prefs.tapStep))
+        adv.addView(button("儲存設定") { saveSettings() })
+
+        adv.addView(header("紀錄"))
         logView = TextView(this).apply { textSize = 12f; typeface = Typeface.MONOSPACE }
-        col.addView(logView)
+        adv.addView(logView)
 
         return ScrollView(this).apply { addView(col) }
     }

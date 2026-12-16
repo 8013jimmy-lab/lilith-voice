@@ -69,42 +69,48 @@ class HidMouse(
         adapter?.bondedDevices?.toList()?.sortedBy { it.name ?: "" } ?: emptyList()
 
     // ───────── 手勢 ─────────
-    // 每個動作都從「中心點」開始、做完回到中心點。中心點是他自己選的位置（同時能滑 Reels、也剛好在寶貝球上）。
-    // 回中心點的方法固定：先推到左下角撞牆，再用慢速移到中心點，所以不管游標原本在哪，起點都一樣。
+    // 游標平常停在中心點（他自己設的位置）。每個動作從中心點開始，做完把剛剛送出的移動倒著送一次，
+    // 游標就回到中心點，不用每次都跑去角落。
+    // 只有剛連上 iPhone、或按「回中心點」時，才會先推到左下角撞牆歸零，再移到中心點。
 
-    /** 下一支：有錄動作就重播錄的；沒有就從中心點按住往上拖 */
+    /** 下一支：有錄動作就重播錄的；沒有就按住往上拖 */
     fun next() = enqueue("next") {
-        val g = prefs.gesture("next")
-        if (g != null) replay(g) else { goHome(); drag(up = true, prefs.dragDistance, prefs.step) }
-        goHome()
+        fromCenter {
+            val g = prefs.gesture("next")
+            if (g != null) replay(g) else drag(up = true, prefs.dragDistance, prefs.step)
+        }
     }
 
-    /** 上一支：有錄動作就重播錄的；沒有就從中心點按住往下拖 */
+    /** 上一支：有錄動作就重播錄的；沒有就按住往下拖 */
     fun prev() = enqueue("prev") {
-        val g = prefs.gesture("prev")
-        if (g != null) replay(g) else { goHome(); drag(up = false, prefs.dragDistance, prefs.step) }
-        goHome()
+        fromCenter {
+            val g = prefs.gesture("prev")
+            if (g != null) replay(g) else drag(up = false, prefs.dragDistance, prefs.step)
+        }
     }
 
     /** 寶可夢：從中心點（寶貝球）按住快速往上甩 */
-    fun throwBall() = enqueue("throw") { goHome(); drag(up = true, prefs.throwDistance, prefs.throwStep); sleep(150); goHome() }
+    fun throwBall() = enqueue("throw") { fromCenter { drag(up = true, prefs.throwDistance, prefs.throwStep); sleep(150) } }
 
     /** 她看畫面決定的丟法：從 (fx, fy) 的寶貝球甩出去，力道 power（1 = 設定的「往上甩多遠」） */
     fun throwFrom(fx: Float, fy: Float, power: Float) = enqueue("throw") {
-        pointTo(fx, fy)
-        drag(up = true, (prefs.throwDistance * power.coerceIn(0.3f, 2f)).toInt(), prefs.throwStep)
-        sleep(150); goHome()
+        fromCenter {
+            moveTo(fx, fy)
+            drag(up = true, (prefs.throwDistance * power.coerceIn(0.3f, 2f)).toInt(), prefs.throwStep)
+            sleep(150)
+        }
     }
 
     /** 移到螢幕上的某一點（0～1，左上角是 0,0）點一下，再回中心點 */
-    fun tapAt(fx: Float, fy: Float) = enqueue("tap") { pointTo(fx, fy); click(); sleep(150); goHome() }
+    fun tapAt(fx: Float, fy: Float) = enqueue("tap") { fromCenter { moveTo(fx, fy); click(); sleep(150) } }
 
     /** 自動校正：在 iPhone 的校正網頁上依序點三個位置（和 site/calib.html 一樣），網頁會算出正確的數字 */
     fun autoCalibrate() = enqueue("calib") {
         for ((x, y) in listOf(0.25f to 0.75f, 0.75f to 0.25f, 0.5f to 0.5f)) {
-            pointTo(x, y); click(); sleep(500)
+            fromCorner((x * prefs.screenW).toInt(), ((1f - y) * prefs.screenH).toInt())
+            click(); sleep(500)
         }
-        goHome()
+        homeFromCorner()
     }
 
     /** 按「確定」 */
@@ -113,38 +119,46 @@ class HidMouse(
     /** 按「X」關掉／逃跑 */
     fun close() = tapAt(prefs.closeXPct / 100f, prefs.closeYPct / 100f)
 
-    /** 只移過去不點（校正用） */
-    fun pointAt(fx: Float, fy: Float) = enqueue("point") { pointTo(fx, fy) }
+    /** 只移過去不點，停在那裡（校正用）；下一個動作會先回中心點 */
+    fun pointAt(fx: Float, fy: Float) = enqueue("point") { backToCenter(); moveTo(fx, fy) }
 
-    /**
-     * 把游標現在的位置存成中心點（先按「回中心點」或「移到…」，再用 ↑↓←→ 微調，最後按這個）。
-     * 存的是從左下角算起的滑鼠單位，之後改校正數字也不會跑掉。
-     */
-    fun setHomeHere(onDone: (String) -> Unit): String? {
-        return enqueue("sethome") {
-            val x = curX; val y = curY
-            if (x == null || y == null) {
-                val msg = "沒存到：不知道游標現在在哪。先按「回中心點」或「移到中間」，再用 ↑↓←→ 微調，最後按這個"
-                log(msg); onDone(msg); return@enqueue
-            }
-            prefs.homeUnitsX = x.coerceAtLeast(0)
-            prefs.homeUnitsY = y.coerceAtLeast(0)
-            val (fx, fy) = prefs.homeFraction()
-            prefs.homeXPct = (fx * 100).roundToInt().coerceIn(1, 99)
-            prefs.homeYPct = (fy * 100).roundToInt().coerceIn(1, 99)
-            log("中心點存好了（往右 $x、往上 $y）")
-            onDone("中心點存好了，下一支、上一支、丟球都從這裡開始")
-        }
+    /** 回中心點：推到左下角撞牆重新對準，再移到中心點（覺得偏掉了就按這個） */
+    fun center() = enqueue("center") { homeFromCorner() }
+
+    /** 手動微調游標（設中心點時用） */
+    fun nudge(dx: Int, dy: Int) = enqueue("nudge") {
+        if (!known) homeFromCorner()
+        moveSlow(dx, dy, prefs.tapStep)
     }
 
-    /** 回到中心點，不點擊 */
-    fun center() = enqueue("center") { goHome() }
+    /**
+     * 把游標現在的位置存成中心點（先按「回中心點」，再用 ↑↓←→ 微調，最後按這個）。
+     * 存在手機裡，關掉 App 再開也記得。
+     */
+    fun setHomeHere(onDone: (String) -> Unit): String? = enqueue("sethome") {
+        if (!known) {
+            val msg = "沒存到：不知道游標現在在哪。先按「回中心點」，再用 ↑↓←→ 微調，最後按這個"
+            log(msg); onDone(msg); return@enqueue
+        }
+        var sx = 0
+        var sy = 0
+        for (r in trace) { sx += r[0]; sy += r[1] }
+        val (hx, hy) = prefs.homeUnits()
+        prefs.homeUnitsX = (hx + sx).coerceAtLeast(0)
+        prefs.homeUnitsY = (hy - sy).coerceAtLeast(0)
+        val (fx, fy) = prefs.homeFraction()
+        prefs.homeXPct = (fx * 100).roundToInt().coerceIn(1, 99)
+        prefs.homeYPct = (fy * 100).roundToInt().coerceIn(1, 99)
+        trace.clear() // 游標現在的位置就是新的中心點
+        log("中心點存好了（往右 ${prefs.homeUnitsX}、往上 ${prefs.homeUnitsY}）")
+        onDone("中心點存好了，之後的動作都從這裡開始")
+    }
 
-    /** 手動微調游標（設定時用） */
-    fun nudge(dx: Int, dy: Int) = enqueue("nudge") {
-        moveSlow(dx, dy, prefs.tapStep)
-        curX?.let { curX = it + dx }
-        curY?.let { curY = it - dy }
+    /** 剛以滑鼠身分連上：撞一次角落，停在中心點 */
+    private fun homeAfterConnect() = enqueue("home") {
+        known = false
+        sleep(1500) // 等 iPhone 把游標叫出來
+        if (connected) homeFromCorner()
     }
 
     /** 回傳 null 表示已排進去；否則是錯誤原因 */
@@ -156,24 +170,68 @@ class HidMouse(
         return null
     }
 
-    /** 回中心點：撞牆到左下角，再移到存好的中心點 */
-    private fun goHome() {
-        val (ux, uy) = prefs.homeUnits()
-        moveFromCorner(ux, uy)
+    // ───────── 位置追蹤 ─────────
+
+    /** 游標從中心點出發以後送出的每一筆移動：[dx, dy, 和上一筆隔幾毫秒]。倒著送回去就回到中心點 */
+    private val trace = ArrayList<IntArray>()
+    /** 知不知道游標在哪。剛連上、斷線過就不知道，要先撞角落歸零 */
+    @Volatile private var known = false
+    /** 倒著送、撞角落時不要記 */
+    private var tracking = true
+
+    /** 從中心點開始做 block，做完回到中心點 */
+    private fun fromCenter(block: () -> Unit) {
+        backToCenter()
+        try { block() } finally { backToCenter() }
     }
 
-    /**
-     * 游標現在在哪（從左下角往右、往上的滑鼠單位）。只在撞牆歸位之後才知道；
-     * 拖曳、甩、重播之後就不確定了（設成 null）。
-     */
-    @Volatile private var curX: Int? = null
-    @Volatile private var curY: Int? = null
+    /** 把記下來的移動倒著、用一樣的速度送回去，游標就回到中心點 */
+    private fun backToCenter() {
+        if (!known) { homeFromCorner(); return }
+        if (trace.isEmpty()) return
+        val back = trace.reversed()
+        trace.clear()
+        tracking = false
+        try {
+            for (r in back) report(0, -r[0], -r[1], gapMs = r[2].toLong())
+        } finally { tracking = true }
+        trace.clear()
+        sleep(80)
+    }
+
+    /** 推到左下角撞牆歸零，再慢慢移到中心點 */
+    private fun homeFromCorner() {
+        val (ux, uy) = prefs.homeUnits()
+        fromCorner(ux, uy)
+        trace.clear()
+        known = true
+    }
+
+    /** 推到左下角撞牆，再用慢速往右 ux、往上 uy（不記錄；之後要 homeFromCorner 才算知道位置） */
+    private fun fromCorner(ux: Int, uy: Int) {
+        known = false
+        tracking = false
+        try {
+            repeat(maxOf(pushesX(), pushesY())) { report(0, -127, 127) }
+            sleep(80)
+            moveSlow(ux, -uy, prefs.tapStep)
+        } finally { tracking = true }
+        sleep(80)
+    }
+
+    /** 從中心點慢慢移到螢幕上的 (fx, fy)（0～1，左上角 0,0） */
+    private fun moveTo(fx: Float, fy: Float) {
+        val (hx, hy) = prefs.homeUnits()
+        val tx = (fx.coerceIn(0f, 1f) * prefs.screenW).toInt()
+        val ty = ((1f - fy.coerceIn(0f, 1f)) * prefs.screenH).toInt()
+        moveSlow(tx - hx, -(ty - hy), prefs.tapStep)
+        sleep(80)
+    }
 
     /** 按下 → 往上／下拖 → 還在動的時候放開 */
     private fun drag(up: Boolean, dist: Int, stepIn: Int) {
         val dir = if (up) -1 else 1
         val step = stepIn.coerceIn(1, 127)
-        curX = null; curY = null
         report(1, 0, 0); sleep(40)
         var left = dist
         while (left > 0) {
@@ -186,15 +244,12 @@ class HidMouse(
     }
 
     /**
-     * 重播錄下來的滑動：先回中心點，按下，照錄的時間和路線（相對於錄的起點）移動，最後放開。
-     * 起點一律用中心點，錄的時候從哪裡開始滑都沒關係。
+     * 重播錄下來的滑動（游標已經在中心點）：按下，照錄的時間和路線（相對於錄的起點）移動，最後放開。
      * 錄的位置是 0～1，用校正數字（screenW、screenH）乘上「放大 %」換成滑鼠移動量。
      * 滑鼠一筆最多移 127，手指太快時剩下的會留到下一筆補上。
      */
     private fun replay(g: Gesture) {
         val start = g.points.first()
-        goHome()
-        curX = null; curY = null
         val gain = prefs.gestureScalePct.coerceIn(10, 500) / 100f
         val sx = prefs.screenW * gain
         val sy = prefs.screenH * gain
@@ -221,22 +276,6 @@ class HidMouse(
         }
         release()
         sleep(120)
-    }
-
-    /** 推到左下角撞牆，再用慢速移到 (fx, fy) */
-    private fun pointTo(fx: Float, fy: Float) {
-        val ux = (fx.coerceIn(0f, 1f) * prefs.screenW).toInt()
-        val uy = ((1f - fy.coerceIn(0f, 1f)) * prefs.screenH).toInt()
-        moveFromCorner(ux, uy)
-    }
-
-    /** 推到左下角撞牆，再用慢速往右 ux、往上 uy */
-    private fun moveFromCorner(ux: Int, uy: Int) {
-        repeat(maxOf(pushesX(), pushesY())) { report(0, -127, 127) }
-        sleep(80)
-        moveSlow(ux, -uy, prefs.tapStep)
-        curX = ux; curY = uy
-        sleep(80)
     }
 
     private fun click() {
@@ -269,21 +308,24 @@ class HidMouse(
     /** 上一次送出的時間。藍牙滑鼠大約每 11 毫秒才能送一筆（QoS 設 11250µs），送太快 iPhone 會漏收，游標就會越跑越偏 */
     private var lastSent = 0L
 
-    private fun report(buttons: Int, dx: Int, dy: Int) {
+    /** gapMs：和上一筆至少隔多久（倒著送回中心點時，照原本的間隔，iPhone 的加速度才會一樣） */
+    private fun report(buttons: Int, dx: Int, dy: Int, gapMs: Long = 12) {
         val h = hid ?: return
         val d = host ?: return
-        val wait = 12 - (System.currentTimeMillis() - lastSent)
+        val wait = maxOf(12L, gapMs) - (System.currentTimeMillis() - lastSent)
         if (wait > 0) sleep(wait)
+        val gap = (System.currentTimeMillis() - lastSent).coerceIn(12, 150)
         lastSent = System.currentTimeMillis()
-        val x = dx.coerceIn(-127, 127).toByte()
-        val y = dy.coerceIn(-127, 127).toByte()
+        val x = dx.coerceIn(-127, 127)
+        val y = dy.coerceIn(-127, 127)
+        if (tracking && (x != 0 || y != 0)) trace += intArrayOf(x, y, gap.toInt())
         // 藍牙忙的時候 sendReport 會回 false（報告被丟掉）；重試幾次，免得「放開」沒送到、球一直黏在手上
         var ok = false
         for (i in 0 until 4) {
             ok = if (bootProtocol) {
-                h.sendReport(d, 0, byteArrayOf(buttons.toByte(), x, y))
+                h.sendReport(d, 0, byteArrayOf(buttons.toByte(), x.toByte(), y.toByte()))
             } else {
-                h.sendReport(d, REPORT_ID, byteArrayOf(buttons.toByte(), x, y, 0))
+                h.sendReport(d, REPORT_ID, byteArrayOf(buttons.toByte(), x.toByte(), y.toByte(), 0))
             }
             if (ok) break
             sleep(6)
@@ -344,9 +386,11 @@ class HidMouse(
                     bootProtocol = false
                     prefs.hostAddress = device.address
                     log("已經以滑鼠身分連上 ${device.name ?: device.address}")
+                    homeAfterConnect()
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     if (host?.address == device.address) host = null
+                    known = false
                     log("和 ${device.name ?: device.address} 斷線了")
                 }
             }
