@@ -125,13 +125,16 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
     }
   }
   const signal = AbortSignal.timeout(opts.timeout || 8000);
-  // 提示快取：角色設定（加上前面的工具定義）每次都一樣，標記起來讓 Anthropic 快取 5 分鐘，
+  // 提示快取：角色設定（加上前面的工具定義）每次都一樣，標記起來讓 Anthropic 快取 1 小時，
   // 連續聊天時這段只收約一成的價錢。後面會變的部分（最近說過的話、行程等）照常計費。
+  // 快取留 1 小時（不是 5 分鐘）：隔十幾分鐘再聊也不用重寫快取，回話快約 1 秒。
+  // 只影響速度和價錢，不影響她怎麼想、怎麼回；寫入貴一點但 Haiku 很便宜
+  const cc = { type: "ephemeral", ttl: "1h" };
   const n = opts.cachePrefix || 0;
   const system = n > 0 && n < systemText.length
-    ? [{ type: "text", text: systemText.slice(0, n), cache_control: { type: "ephemeral" } }, { type: "text", text: systemText.slice(n) }]
+    ? [{ type: "text", text: systemText.slice(0, n), cache_control: cc }, { type: "text", text: systemText.slice(n) }]
     : n >= systemText.length && n > 0
-      ? [{ type: "text", text: systemText, cache_control: { type: "ephemeral" } }]
+      ? [{ type: "text", text: systemText, cache_control: cc }]
       : systemText;
   const blocks = [];
   let d = {};
