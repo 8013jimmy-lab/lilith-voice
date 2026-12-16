@@ -28,6 +28,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private let engine = AVAudioEngine()
     private var recTask: SFSpeechRecognitionTask?
     private var lBest = "", lLast = Date(), lFinal = false
+    private var tapped = false
 
     private let greetings = ["嗯，我在。", "我在這裡。", "你叫我嗎？", "嗯？我來了。", "你看，我在。"]
 
@@ -145,15 +146,27 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // MARK: 聽你說
 
     private func askPermissions() async -> Bool {
-        let speech = await withCheckedContinuation { c in
-            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) }
+        // Info 少了說明文字時，iOS 會直接把 App 關掉；先檢查，少了就只提示
+        let info = Bundle.main.infoDictionary ?? [:]
+        guard info["NSMicrophoneUsageDescription"] != nil, info["NSSpeechRecognitionUsageDescription"] != nil else {
+            note = "Info 要加「Privacy - Microphone Usage Description」和「Privacy - Speech Recognition Usage Description」，她才聽得到你"
+            return false
         }
+        let speech = await Self.speechAuthorized()
         let mic = await AVAudioApplication.requestRecordPermission()
         if !speech || !mic {
             note = "要在設定 → Vesper 打開麥克風和語音辨識，她才聽得到你"
             return false
         }
         return true
+    }
+
+    // 系統在別的執行緒回呼，不能綁在主執行緒
+    nonisolated private static func speechAuthorized() async -> Bool {
+        if SFSpeechRecognizer.authorizationStatus() == .authorized { return true }
+        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in c.resume(returning: status == .authorized) }
+        }
     }
 
     /// 開麥克風辨識（台灣中文）。講完停 1.3 秒就送出；一開始 firstWait 秒都沒聲音就回 nil
@@ -170,10 +183,12 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
         let input = engine.inputNode
         let fmt = input.outputFormat(forBus: 0)
-        input.removeTap(onBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { note = "找不到麥克風"; return nil }
+        if tapped { input.removeTap(onBus: 0) }
         Self.tap(input, fmt, req)
+        tapped = true
         engine.prepare()
-        do { try engine.start() } catch { note = "麥克風打不開：\(error.localizedDescription)"; return nil }
+        do { try engine.start() } catch { stopListening(); note = "麥克風打不開：\(error.localizedDescription)"; return nil }
 
         let start = Date()
         lBest = ""; lLast = Date(); lFinal = false
@@ -211,7 +226,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func stopListening() {
         if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
+        if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
         recTask?.cancel(); recTask = nil
     }
 
