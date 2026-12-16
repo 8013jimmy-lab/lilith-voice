@@ -153,6 +153,19 @@ class MainActivity : Activity() {
             button("↓") { withMouse { it.nudge(0, 30) } },
             button("→") { withMouse { it.nudge(30, 0) } },
         ))
+        col.addView(row(
+            button("📍 把游標現在的位置設成中心點") {
+                withMouse { m ->
+                    m.setHomeHere {
+                        runOnUiThread {
+                            fields["homeXPct"]?.setText(prefs.homeXPct.toString())
+                            fields["homeYPct"]?.setText(prefs.homeYPct.toString())
+                            toast("中心點存好了，之後改校正數字也不會跑掉")
+                        }
+                    }
+                }
+            },
+        ))
 
         col.addView(header("4. 手勢設定"))
         col.addView(field("dragDistance", "往上／往下拖多遠", prefs.dragDistance))
@@ -227,7 +240,8 @@ class MainActivity : Activity() {
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(dp(16), dp(8), dp(16), dp(8))
         }
-        val pad = GesturePadView(this, prefs.homeXPct / 100f, prefs.homeYPct / 100f) { g ->
+        val (hfx, hfy) = prefs.homeFraction()
+        val pad = GesturePadView(this, hfx, hfy) { g ->
             recorded = g
             info.text = "錄到了：${g.durationMs} 毫秒、${g.points.size} 個點。滿意就按儲存，不然再滑一次。"
         }
@@ -273,8 +287,15 @@ class MainActivity : Activity() {
         prefs.dragDistance = v("dragDistance", prefs.dragDistance)
         prefs.step = v("step", prefs.step).coerceAtMost(127)
         prefs.gestureScalePct = v("gestureScalePct", prefs.gestureScalePct).coerceIn(10, 500)
-        prefs.homeXPct = v("homeXPct", prefs.homeXPct).coerceIn(1, 99)
-        prefs.homeYPct = v("homeYPct", prefs.homeYPct).coerceIn(1, 99)
+        // 中心點的百分比有改，才改用百分比；沒改就保留「設成中心點」存的實際位置
+        val hx = v("homeXPct", prefs.homeXPct).coerceIn(1, 99)
+        val hy = v("homeYPct", prefs.homeYPct).coerceIn(1, 99)
+        if (hx != prefs.homeXPct || hy != prefs.homeYPct) {
+            prefs.homeXPct = hx
+            prefs.homeYPct = hy
+            prefs.homeUnitsX = -1
+            prefs.homeUnitsY = -1
+        }
         prefs.okXPct = v("okXPct", prefs.okXPct).coerceIn(1, 99)
         prefs.okYPct = v("okYPct", prefs.okYPct).coerceIn(1, 99)
         prefs.closeXPct = v("closeXPct", prefs.closeXPct).coerceIn(1, 99)

@@ -116,11 +116,33 @@ class HidMouse(
     /** 只移過去不點（校正用） */
     fun pointAt(fx: Float, fy: Float) = enqueue("point") { pointTo(fx, fy) }
 
+    /**
+     * 把游標現在的位置存成中心點（先按「回中心點」或「移到…」，再用 ↑↓←→ 微調，最後按這個）。
+     * 存的是從左下角算起的滑鼠單位，之後改校正數字也不會跑掉。
+     */
+    fun setHomeHere(onSaved: () -> Unit): String? {
+        return enqueue("sethome") {
+            val x = curX; val y = curY
+            if (x == null || y == null) { log("游標位置不確定，先按「回中心點」再微調"); return@enqueue }
+            prefs.homeUnitsX = x.coerceAtLeast(0)
+            prefs.homeUnitsY = y.coerceAtLeast(0)
+            val (fx, fy) = prefs.homeFraction()
+            prefs.homeXPct = (fx * 100).roundToInt().coerceIn(1, 99)
+            prefs.homeYPct = (fy * 100).roundToInt().coerceIn(1, 99)
+            log("中心點存好了（往右 $x、往上 $y）")
+            onSaved()
+        }
+    }
+
     /** 回到中心點，不點擊 */
     fun center() = enqueue("center") { goHome() }
 
     /** 手動微調游標（設定時用） */
-    fun nudge(dx: Int, dy: Int) = enqueue("nudge") { moveSlow(dx, dy, prefs.tapStep) }
+    fun nudge(dx: Int, dy: Int) = enqueue("nudge") {
+        moveSlow(dx, dy, prefs.tapStep)
+        curX?.let { curX = it + dx }
+        curY?.let { curY = it - dy }
+    }
 
     /** 回傳 null 表示已排進去；否則是錯誤原因 */
     private fun enqueue(name: String, block: () -> Unit): String? {
@@ -131,12 +153,24 @@ class HidMouse(
         return null
     }
 
-    private fun goHome() = pointTo(prefs.homeXPct / 100f, prefs.homeYPct / 100f)
+    /** 回中心點：撞牆到左下角，再移到存好的中心點 */
+    private fun goHome() {
+        val (ux, uy) = prefs.homeUnits()
+        moveFromCorner(ux, uy)
+    }
+
+    /**
+     * 游標現在在哪（從左下角往右、往上的滑鼠單位）。只在撞牆歸位之後才知道；
+     * 拖曳、甩、重播之後就不確定了（設成 null）。
+     */
+    @Volatile private var curX: Int? = null
+    @Volatile private var curY: Int? = null
 
     /** 按下 → 往上／下拖 → 還在動的時候放開 */
     private fun drag(up: Boolean, dist: Int, stepIn: Int) {
         val dir = if (up) -1 else 1
         val step = stepIn.coerceIn(1, 127)
+        curX = null; curY = null
         report(1, 0, 0); sleep(40)
         var left = dist
         while (left > 0) {
@@ -156,6 +190,7 @@ class HidMouse(
     private fun replay(g: Gesture) {
         val start = g.points.first()
         pointTo(start.x, start.y)
+        curX = null; curY = null
         val gain = prefs.gestureScalePct.coerceIn(10, 500) / 100f
         val sx = prefs.screenW * gain
         val sy = prefs.screenH * gain
@@ -186,11 +221,17 @@ class HidMouse(
 
     /** 推到左下角撞牆，再用慢速移到 (fx, fy) */
     private fun pointTo(fx: Float, fy: Float) {
+        val ux = (fx.coerceIn(0f, 1f) * prefs.screenW).toInt()
+        val uy = ((1f - fy.coerceIn(0f, 1f)) * prefs.screenH).toInt()
+        moveFromCorner(ux, uy)
+    }
+
+    /** 推到左下角撞牆，再用慢速往右 ux、往上 uy */
+    private fun moveFromCorner(ux: Int, uy: Int) {
         repeat(maxOf(pushesX(), pushesY())) { report(0, -127, 127) }
         sleep(80)
-        val dx = (fx.coerceIn(0f, 1f) * prefs.screenW).toInt()
-        val dy = -((1f - fy.coerceIn(0f, 1f)) * prefs.screenH).toInt()
-        moveSlow(dx, dy, prefs.tapStep)
+        moveSlow(ux, -uy, prefs.tapStep)
+        curX = ux; curY = uy
         sleep(80)
     }
 

@@ -115,6 +115,32 @@ class Prefs(context: Context) {
         get() = sp.getInt("gestureScalePct", 100)
         set(v) = sp.edit().putInt("gestureScalePct", v).apply()
 
+    /**
+     * 中心點的「實際位置」：從左下角撞牆後，往右、往上各移多少滑鼠單位。
+     * 用「把現在游標設成中心點」存的；存了以後，改校正數字（screenW、screenH）也不會讓中心點跑掉。
+     * -1 表示沒存，用上面的百分比 × 校正數字算。
+     */
+    var homeUnitsX: Int
+        get() = sp.getInt("homeUnitsX", -1)
+        set(v) = sp.edit().putInt("homeUnitsX", v).apply()
+    var homeUnitsY: Int
+        get() = sp.getInt("homeUnitsY", -1)
+        set(v) = sp.edit().putInt("homeUnitsY", v).apply()
+
+    /** 中心點：從左下角往右、往上各多少滑鼠單位 */
+    fun homeUnits(): Pair<Int, Int> {
+        val ux = homeUnitsX
+        val uy = homeUnitsY
+        if (ux >= 0 && uy >= 0) return ux to uy
+        return (homeXPct / 100f * screenW).toInt() to ((1f - homeYPct / 100f) * screenH).toInt()
+    }
+
+    /** 中心點在畫面上的大約位置（0～1，左上角 0,0），顯示用 */
+    fun homeFraction(): Pair<Float, Float> {
+        val (ux, uy) = homeUnits()
+        return (ux.toFloat() / screenW).coerceIn(0f, 1f) to (1f - uy.toFloat() / screenH).coerceIn(0f, 1f)
+    }
+
     /** 最後連過的 iPhone（藍牙位址），開 App 時自動重連 */
     var hostAddress: String?
         get() = sp.getString("host", null)
