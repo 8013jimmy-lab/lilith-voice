@@ -20,10 +20,10 @@ actor Isla {
     func warmUp() throws { _ = try loadEngine() }
 
     /// 用神經引擎把每種長度都編譯一次（App 開著的時候按）
-    func prepareANE(progress: @escaping @Sendable (String) -> Void) throws -> Double {
+    func prepareANE(progress: @escaping @Sendable (String) -> Void) throws -> (seconds: Double, lines: [String], ok: Bool) {
         let t = Date()
-        try loadEngine().prepareANE(progress: progress)
-        return Date().timeIntervalSince(t)
+        let lines = try loadEngine().prepareANE(progress: progress)
+        return (Date().timeIntervalSince(t), lines, !VoiceEngine.aneOK.isEmpty)
     }
 
     struct Result {

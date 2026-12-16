@@ -115,6 +115,7 @@ final class VoiceEngine {
 
     /// 16kHz 單聲道的聲音 → Isla 的聲音（取樣率 config.sr）
     func convert(_ audio16: [Float], indexRate: Float = 0.75, pitchShift: Double = 0) throws -> [Float] {
+        usedModels.removeAll(); usedANE.removeAll()
         let maxLen = maxSeconds * Self.sr16
         guard audio16.count > maxLen else { return try convertOne(audio16, indexRate: indexRate, pitchShift: pitchShift) }
         // 太長就平均切段，各自換聲再接起來
@@ -219,32 +220,60 @@ final class VoiceEngine {
         return dst
     }
 
-    /// 現在用哪種晶片：前景 GPU；背景預設 CPU，開了神經引擎就用神經引擎
-    var unitsName: String {
-        background ? (Settings.shared.useANE ? "背景 神經引擎" : "背景 CPU") : "前景 GPU"
+    /// 哪些模型（檔名/長度）已經在神經引擎上準備成功；只有這些在背景會用神經引擎，其他照舊用 CPU
+    static var aneOK: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "aneOK") ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "aneOK") }
     }
 
-    /// 先在前景把每種長度的模型用神經引擎編譯一次（第一次很久），之後背景載入就快了
-    func prepareANE(progress: (String) -> Void) throws {
-        var urls = [contentvecURL, voiceURL]
-        if let p = pitchURL { urls.append(p) }
+    /// 上一次換聲用到的模型，和其中用神經引擎的（速度紀錄要標）
+    private var usedModels: Set<String> = []
+    private var usedANE: Set<String> = []
+
+    /// 現在用哪種晶片：前景 GPU；背景預設 CPU，開了神經引擎就標幾個模型用了神經引擎
+    var unitsName: String {
+        guard background else { return "前景 GPU" }
+        if usedANE.isEmpty { return "背景 CPU" }
+        return usedANE.count == usedModels.count ? "背景 神經引擎" : "背景 神經引擎 \(usedANE.count)/\(usedModels.count)"
+    }
+
+    /// 先在前景把每種長度的模型用神經引擎編譯一次（第一次很久），之後背景載入就快了。
+    /// 哪個模型神經引擎不支援，就記下來、之後那個模型都用 CPU，不再浪費時間試
+    func prepareANE(progress: (String) -> Void) -> [String] {
+        var models = [("聽內容", contentvecURL), ("音色", voiceURL)]
+        if let p = pitchURL { models.append(("音高", p)) }
         let buckets = config.buckets
+        var ok = Set<String>(), failed = Set<String>(), lines: [String] = []
         for (i, sec) in buckets.enumerated() {
-            progress("準備中 \(i + 1)/\(buckets.count)（\(sec) 秒長度）…")
-            for url in urls {
+            for (name, url) in models where !failed.contains(name) {
+                progress("準備中 \(i + 1)/\(buckets.count)（\(sec) 秒長度・\(name)）…")
                 let cfg = MLModelConfiguration()
                 cfg.computeUnits = .cpuAndNeuralEngine
                 cfg.functionName = "s\(sec)"
                 let t = Date()
-                _ = try MLModel(contentsOf: url, configuration: cfg)
-                print("[Isla] 神經引擎準備 \(url.lastPathComponent)/s\(sec)，\(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
+                do {
+                    _ = try MLModel(contentsOf: url, configuration: cfg)
+                    ok.insert(url.lastPathComponent + "/s\(sec)")
+                    let secs = String(format: "%.0f", Date().timeIntervalSince(t))
+                    print("[Isla] 神經引擎準備 \(url.lastPathComponent)/s\(sec)，\(secs) 秒")
+                    if i == 0 { lines.append("\(name)：可以（第一個 \(secs) 秒）") }
+                } catch {
+                    failed.insert(name)
+                    print("[Isla] 神經引擎不支援 \(url.lastPathComponent)/s\(sec)：\(error)")
+                    lines.append("\(name)：\(sec) 秒長度不行，這個之後用 CPU")
+                }
             }
         }
+        Self.aneOK = ok
+        return lines
     }
 
     private func model(_ url: URL, function: String) throws -> MLModel {
-        let ane = background && Settings.shared.useANE
-        let key = url.lastPathComponent + "/" + function + (background ? (ane ? "/ane" : "/cpu") : "/gpu")
+        let base = url.lastPathComponent + "/" + function
+        let ane = background && Settings.shared.useANE && Self.aneOK.contains(base)
+        usedModels.insert(url.lastPathComponent)
+        if ane { usedANE.insert(url.lastPathComponent) }
+        let key = base + (background ? (ane ? "/ane" : "/cpu") : "/gpu")
         if let m = loaded[key] { return m }
         let cfg = MLModelConfiguration()
         // 前景用 CPU＋GPU；背景不能用 GPU，所以用 CPU，或（開了開關）神經引擎。

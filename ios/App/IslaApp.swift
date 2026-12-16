@@ -124,12 +124,19 @@ struct ContentView: View {
         aneBusy = true
         aneStatus = "準備中…手機會變熱，App 先不要關"
         do {
-            let secs = try await Isla.shared.prepareANE { msg in
+            let r = try await Isla.shared.prepareANE { msg in
                 Task { @MainActor in aneStatus = msg }
             }
-            Settings.shared.useANE = true
-            useANE = true
-            aneStatus = "準備好了，花了 \(Int(secs)) 秒。開關已打開，從捷徑叫她試試看"
+            let summary = r.lines.joined(separator: "\n")
+            if r.ok {
+                Settings.shared.useANE = true
+                useANE = true
+                aneStatus = "準備好了，花了 \(Int(r.seconds / 60)) 分鐘。開關已打開，從捷徑叫她試試看\n" + summary
+            } else {
+                Settings.shared.useANE = false
+                useANE = false
+                aneStatus = "這些模型神經引擎都不支援，維持用 CPU\n" + summary
+            }
         } catch {
             aneStatus = "準備失敗：\(error.localizedDescription)（開關沒動）"
         }
