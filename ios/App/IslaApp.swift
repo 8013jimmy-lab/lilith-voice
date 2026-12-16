@@ -14,11 +14,16 @@ struct IslaApp: App {
     }
 
     var body: some Scene {
-        WindowGroup { ContentView() }
+        WindowGroup { HomeView() }
     }
 }
 
-struct ContentView: View {
+struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("homeFacing") private var homeFacing = 250.0
+    @AppStorage("homePreview") private var homePreview = false
+    @AppStorage("homePreviewHour") private var homePreviewHour = 18.5
+    @AppStorage("homePreviewWeather") private var homePreviewWeather = "real"
     @State private var siteURL = Settings.shared.siteURL
     @State private var password = Settings.shared.password
     @State private var volume = Double(Settings.shared.volume)
@@ -39,6 +44,30 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("窗戶朝向", selection: $homeFacing) {
+                        ForEach([(0.0, "北"), (45, "東北"), (90, "東"), (135, "東南"), (180, "南"), (225, "西南"), (250, "西偏南"), (270, "西"), (315, "西北")], id: \.0) { v in
+                            Text(v.1).tag(v.0)
+                        }
+                    }
+                    Toggle("預覽別的時間", isOn: $homePreview)
+                    if homePreview {
+                        LabeledContent(String(format: "%02d:%02d", Int(homePreviewHour), Int((homePreviewHour - floor(homePreviewHour)) * 60))) {
+                            Slider(value: $homePreviewHour, in: 0...24, step: 0.25)
+                        }
+                    }
+                    Picker("預覽天氣", selection: $homePreviewWeather) {
+                        Text("台中現在").tag("real")
+                        Text("晴").tag("clear")
+                        Text("多雲").tag("cloudy")
+                        Text("下雨").tag("rain")
+                        Text("雷雨").tag("storm")
+                        Text("起霧").tag("fog")
+                        Text("颳風").tag("wind")
+                    }
+                } header: { Text("主畫面") } footer: {
+                    Text("窗戶朝向決定太陽、月亮、金星從窗戶哪邊出現。預覽只是讓你看不同時間和天氣的樣子，關掉就回到現在的台中。")
+                }
                 Section("試聽") {
                     TextField("要她說的話", text: $text, axis: .vertical)
                     Button(busy ? "處理中…" : "▶︎ 用 Vesper 的聲音念") { Task { await speak() } }
@@ -110,7 +139,8 @@ struct ContentView: View {
                     Text("沒填或網站連不上時，會改用 iPhone 內建的英文語音當底聲。")
                 }
             }
-            .navigationTitle("Vesper")
+            .navigationTitle("設定")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                 speedLines = SpeedLog.lines
             }

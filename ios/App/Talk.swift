@@ -1,0 +1,230 @@
+// 主畫面的對話：叫來金星、放開手指 → 她先說一句 → 開麥克風聽你講 → 問網站 → 用她的聲音回 → 再聽一下
+// 需要：Info.plist 的 NSMicrophoneUsageDescription、NSSpeechRecognitionUsageDescription
+import AVFoundation
+import Speech
+import SwiftUI
+
+@MainActor
+final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    static let shared = Talk()
+
+    enum Phase: Equatable { case idle, greeting, listening, thinking, speaking }
+    @Published var phase: Phase = .idle
+    @Published var heard = ""        // 你說的話（邊聽邊出字）
+    @Published var said = ""         // 她說的話
+    @Published var level: Double = 0 // 她說話的音量 0～1，給光用
+    @Published var note = ""         // 權限、錯誤之類的提示
+    /// 整段對話結束的時間（金星等一下就飛回去）
+    @Published var endedAt: Date?
+
+    var active: Bool { phase != .idle }
+
+    private var player: AVAudioPlayer?
+    private var meter: Timer?
+    private var playDone: CheckedContinuation<Void, Never>?
+    private var session: Task<Void, Never>?
+    private var sessionID: UUID?
+    private let engine = AVAudioEngine()
+    private var recTask: SFSpeechRecognitionTask?
+    private var lBest = "", lLast = Date(), lFinal = false
+
+    private let greetings = ["嗯，我在。", "我在這裡。", "你叫我嗎？", "嗯？我來了。", "你看，我在。"]
+
+    /// 放開手指時呼叫
+    func begin() {
+        stop()
+        endedAt = nil
+        heard = ""; said = ""; note = ""
+        let id = UUID()
+        sessionID = id
+        session = Task { await run(id) }
+    }
+
+    func stop() {
+        session?.cancel(); session = nil
+        sessionID = nil
+        stopListening()
+        player?.stop()
+        finishPlay()
+        if phase != .idle { phase = .idle; level = 0; endedAt = Date() }
+    }
+
+    private func run(_ id: UUID) async {
+        defer {
+            if sessionID == id {
+                phase = .idle
+                level = 0
+                endedAt = Date()
+                session = nil
+                sessionID = nil
+                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            }
+        }
+        Isla.shared.preloadSoon(background: false)
+        let line = greetings.randomElement()!
+        phase = .greeting
+        said = line
+        await say(line, cacheable: true)
+        // 最多來回 6 次；你一陣子沒說話就結束
+        for round in 0..<6 {
+            if Task.isCancelled { return }
+            phase = .listening
+            heard = ""
+            guard let text = await listen(firstWait: round == 0 ? 8 : 6), !text.isEmpty else { return }
+            if Task.isCancelled { return }
+            phase = .thinking
+            Isla.shared.preloadSoon(background: false)
+            do {
+                let json = try await ScreenWatch.ask(text)
+                let reply = (json["text"] as? String) ?? ""
+                said = reply
+                if !reply.isEmpty { await say(reply, cacheable: false) }
+                await act(json)
+            } catch {
+                note = error.localizedDescription
+                return
+            }
+        }
+    }
+
+    // MARK: 她說話
+
+    private func say(_ text: String, cacheable: Bool) async {
+        phase = phase == .greeting ? .greeting : .speaking
+        do {
+            let url = try await voice(text, cacheable: cacheable)
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try AVAudioSession.sharedInstance().setActive(true)
+            let p = try AVAudioPlayer(contentsOf: url)
+            p.isMeteringEnabled = true
+            p.delegate = self
+            player = p
+            guard p.play() else { throw NSError(domain: "Vesper", code: 1, userInfo: [NSLocalizedDescriptionKey: "播放器沒有開始"]) }
+            meter = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, let p = self.player else { return }
+                    p.updateMeters()
+                    let db = Double(p.averagePower(forChannel: 0))   // -160～0
+                    let v = max(0, min(1, (db + 42) / 36))
+                    self.level = self.level * 0.6 + v * 0.4
+                }
+            }
+            if !Task.isCancelled { await withCheckedContinuation { c in playDone = c } }
+        } catch {
+            note = "念不出來：\(error.localizedDescription)"
+        }
+        meter?.invalidate(); meter = nil
+        level = 0
+    }
+
+    /// 打招呼的句子存起來，下次不用再換聲（換了聲音設定就重做）
+    private func voice(_ text: String, cacheable: Bool) async throws -> URL {
+        let s = Settings.shared
+        let key = "\(text)|\(s.pitch)|\(s.indexRate)|\(s.volume)|\(s.rate)"
+        var h: UInt64 = 0xcbf29ce484222325           // FNV-1a，每次開 App 都一樣
+        for b in key.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
+        let name = "greet-" + String(h, radix: 36) + ".wav"
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let file = dir.appendingPathComponent(name)
+        if cacheable, FileManager.default.fileExists(atPath: file.path) { return file }
+        let r = try await Isla.shared.speak(text)
+        if cacheable { try? FileManager.default.removeItem(at: file); try? FileManager.default.copyItem(at: r.url, to: file) }
+        return r.url
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in self.finishPlay() }
+    }
+
+    private func finishPlay() {
+        let c = playDone; playDone = nil
+        c?.resume()
+    }
+
+    // MARK: 聽你說
+
+    private func askPermissions() async -> Bool {
+        let speech = await withCheckedContinuation { c in
+            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) }
+        }
+        let mic = await AVAudioApplication.requestRecordPermission()
+        if !speech || !mic {
+            note = "要在設定 → Vesper 打開麥克風和語音辨識，她才聽得到你"
+            return false
+        }
+        return true
+    }
+
+    /// 開麥克風辨識（台灣中文）。講完停 1.3 秒就送出；一開始 firstWait 秒都沒聲音就回 nil
+    private func listen(firstWait: Double) async -> String? {
+        guard await askPermissions(), let rec = SFSpeechRecognizer(locale: Locale(identifier: "zh-TW")), rec.isAvailable else { return nil }
+        do {
+            let s = AVAudioSession.sharedInstance()
+            try s.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .duckOthers, .allowBluetoothA2DP])
+            try s.setActive(true)
+        } catch { note = "麥克風打不開：\(error.localizedDescription)"; return nil }
+
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
+        let input = engine.inputNode
+        let fmt = input.outputFormat(forBus: 0)
+        input.removeTap(onBus: 0)
+        Self.tap(input, fmt, req)
+        engine.prepare()
+        do { try engine.start() } catch { note = "麥克風打不開：\(error.localizedDescription)"; return nil }
+
+        let start = Date()
+        lBest = ""; lLast = Date(); lFinal = false
+        recTask = Self.recognize(rec, req) { [weak self] t, isFinal in
+            Task { @MainActor in
+                guard let self else { return }
+                if let t, t != self.lBest { self.lBest = t; self.lLast = Date(); self.heard = t }
+                if isFinal { self.lFinal = true }
+            }
+        }
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if lFinal { break }
+            if lBest.isEmpty && Date().timeIntervalSince(start) > firstWait { break }
+            if !lBest.isEmpty && Date().timeIntervalSince(lLast) > 1.3 { break }
+            if Date().timeIntervalSince(start) > 30 { break }
+        }
+        let best = lBest
+        stopListening()
+        req.endAudio()
+        return best.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // 這兩個回呼在聲音／辨識的執行緒上跑，不能綁在主執行緒
+    nonisolated private static func tap(_ input: AVAudioInputNode, _ fmt: AVAudioFormat, _ req: SFSpeechAudioBufferRecognitionRequest) {
+        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in req.append(buf) }
+    }
+
+    nonisolated private static func recognize(_ rec: SFSpeechRecognizer, _ req: SFSpeechAudioBufferRecognitionRequest,
+                                              _ onText: @escaping @Sendable (String?, Bool) -> Void) -> SFSpeechRecognitionTask {
+        rec.recognitionTask(with: req) { result, error in
+            onText(result?.bestTranscription.formattedString, result?.isFinal ?? (error != nil))
+        }
+    }
+
+    private func stopListening() {
+        if engine.isRunning { engine.stop() }
+        engine.inputNode.removeTap(onBus: 0)
+        recTask?.cancel(); recTask = nil
+    }
+
+    // MARK: 她要做的事（放歌、開網頁、滑 Reels）：先念完再做
+
+    private func act(_ json: [String: Any]) async {
+        let action = json["action"] as? String ?? ""
+        if action == "swipe", let cmd = json["command"] as? String, !cmd.isEmpty {
+            try? await ReelMouse.shared.send(ReelSwipeIntent.normalize(cmd))
+            return
+        }
+        let opens = ["music", "website", "open", "maps", "app", "audio"].contains(action)
+        if opens, let u = json["url"] as? String, let url = URL(string: u) {
+            await UIApplication.shared.open(url)
+        }
+    }
+}

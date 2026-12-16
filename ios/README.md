@@ -51,3 +51,11 @@ drive.mount('/content/drive')
 
 Netlify 環境變數加上 `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`（例如 `eastasia`），重新部署。
 沒設定的話 App 會自動改用 iPhone 內建語音。
+
+## 主畫面（窗邊的天空）
+
+- 檔案：`HomeView.swift`、`SkyModel.swift`、`Talk.swift`、`VesperScene.metal`（都要勾 Vesper App target），`IslaApp.swift` 換新版。
+- 圖片不放在 repo：把 `VesperRoomDay/Dusk/Night`、`VesperCityDay/Dusk/Night`、`VesperTreesDay/Dusk/Night` 九張 PNG 拖進 `Assets.xcassets`，名字照這樣。
+- Info 要有 `Privacy - Microphone Usage Description` 和 `Privacy - Speech Recognition Usage Description`。
+- 太陽、月亮、金星、星星用台中的真實位置在手機上算；天氣每 20 分鐘從 Open-Meteo 抓（免費、不用金鑰）。
+- 右上角齒輪是原本的設定頁，多了「主畫面」：窗戶朝向、預覽別的時間和天氣。
