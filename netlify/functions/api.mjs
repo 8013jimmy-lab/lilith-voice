@@ -350,7 +350,7 @@ const ACTION_TOOLS = [
   },
   {
     name: "swipe",
-    description: "Swipe Instagram Reels / short videos on his iPhone (an old Android phone acts as a Bluetooth mouse and drags the screen). next = 往上滑、下一支、下一個、換一支、滑掉、往下看 (also scrolls Threads down); prev = 往下滑、上一支、上一個、剛剛那支、滑回去、往回看. throw = throw a Poké Ball in Pokémon GO (丟球、幫我抓、再丟一顆; he must already be on the catch screen). ok = press the OK / 確定 button (e.g. after a catch: 按確定、OK、好了); close = press the X at the top-left (關掉、逃跑、按叉叉). tap = tap one spot on his screen, e.g. a Pokémon on the Pokémon GO map (點那隻、幫我點寶可夢) — only when you can see his screen frames; give x,y of the target's center. Use this (not media) when he is watching Reels or short videos; 下一首 for a song is media. Call it ONLY when his latest message explicitly asks for it right now.",
+    description: "Swipe Instagram Reels / short videos on his iPhone (an old Android phone acts as a Bluetooth mouse and drags the screen). next = 往上滑、下一支、下一個、換一支、滑掉、往下看 (also scrolls Threads down); prev = 往下滑、上一支、上一個、剛剛那支、滑回去、往回看. On his phone prev is now a single tap on the video, so while he is watching Reels / short videos, 暫停、停一下、播放、繼續播 also mean prev (one tap pauses, the next tap plays). throw = throw a Poké Ball in Pokémon GO (丟球、幫我抓、再丟一顆; he must already be on the catch screen). ok = press the OK / 確定 button (e.g. after a catch: 按確定、OK、好了); close = press the X at the top-left (關掉、逃跑、按叉叉). tap = tap one spot on his screen, e.g. a Pokémon on the Pokémon GO map (點那隻、幫我點寶可夢) — only when you can see his screen frames; give x,y of the target's center. Use this (not media) when he is watching Reels or short videos, including pause / play; 下一首 for a song is media. Call it ONLY when his latest message explicitly asks for it right now.",
     input_schema: {
       type: "object",
       properties: {
@@ -413,7 +413,7 @@ function confirmText(a) {
     if (a.type === "message") return `Okay, here's the message for ${a.to}. Check it before sending.`;
     if (a.type === "music") return `Okay, playing ${a.query}.`;
     if (a.type === "media") return { pause: "Okay, paused.", play: "Okay, resuming.", next: "Next one.", previous: "Going back one." }[a.command] || "Okay.";
-    if (a.type === "swipe") return a.command === "ok" ? "Okay." : a.command === "close" ? "Closing it." : String(a.command).startsWith("tap:") ? "Got it, tapping that one." : a.command === "throw" ? "Here goes!" : a.command === "prev" ? "Back one." : "Next.";
+    if (a.type === "swipe") return a.command === "ok" ? "Okay." : a.command === "close" ? "Closing it." : String(a.command).startsWith("tap:") ? "Got it, tapping that one." : a.command === "throw" ? "Here goes!" : a.command === "prev" ? "Okay." : "Next.";
     if (a.type === "open") return a.kind === "maps" ? `Okay, opening the map for ${a.title}.` : a.kind === "music" ? `Okay, playing ${a.title}.` : `Okay, opening ${a.title}.`;
     if (a.type === "app") return `Okay, opening ${a.title}.`;
     return "Okay, done.";
@@ -424,7 +424,7 @@ function confirmText(a) {
   if (a.type === "message") return `好，傳給${a.to}的訊息幫你寫好了，送出前看一下喔。`;
   if (a.type === "music") return `好，放${a.query}給你聽。`;
   if (a.type === "media") return { pause: "好，先停下來。", play: "好，繼續播。", next: "換下一首。", previous: "回到上一首。" }[a.command] || "好。";
-  if (a.type === "swipe") return a.command === "ok" ? "好。" : a.command === "close" ? "關掉囉。" : String(a.command).startsWith("tap:") ? "好，點牠。" : a.command === "throw" ? "丟了！" : a.command === "prev" ? "上一支。" : "下一支。";
+  if (a.type === "swipe") return a.command === "ok" ? "好。" : a.command === "close" ? "關掉囉。" : String(a.command).startsWith("tap:") ? "好，點牠。" : a.command === "throw" ? "丟了！" : a.command === "prev" ? "好。" : "下一支。";
   if (a.type === "open") return a.kind === "maps" ? `好，幫你打開${a.title}的地圖。` : a.kind === "music" ? `好，放${a.title}給你聽。` : `好，幫你打開${a.title}。`;
   if (a.type === "app") return `好，幫你打開${a.title}。`;
   return "好，幫你弄好了。";
@@ -707,11 +707,11 @@ async function chat(text, opts = {}) {
   const screenRule = !watching ? "" : EN
     ? `\n\n【Watching together】The images in his latest message are frames from his iPhone screen right now (what he is watching: Instagram Reels, YouTube, etc.), oldest to newest; the last one is what is on screen now. Talk about it like a friend watching beside him: react to what is happening, what you notice, or answer his question about it. Don't narrate frame by frame or describe the app's buttons and UI. If the frames are black, the app probably blocks screen recording (Netflix and other protected video); say so lightly.` +
       (heard ? `\nAudio from the video (automatic transcription, may be wrong): ${heard}` : "") +
-      `\nIf he asks to skip to the next or previous Reel, or to scroll (往上滑 = next, 往下滑 = prev, also on Threads), use the swipe tool.` +
+      `\nIf he asks to skip to the next or previous Reel, or to scroll (往上滑 = next, 往下滑 = prev, also on Threads), use the swipe tool. If he says pause / play (暫停、停一下、播放、繼續播) for the video he is watching, call swipe with command=prev: it taps the video, which pauses or plays it. Don't use media for that.` +
       `\nIf he is playing Pokémon GO and asks you to tap a Pokémon on the map: look at the LAST frame, find a Pokémon (not a PokéStop, gym or his own avatar), and call swipe with command=tap and x,y = its center as fractions of the image (0–1, top-left is 0,0). If there are several, pick the one closest to his avatar. If you can't see one, tell him. Once he's on the catch screen and says throw, use command=throw.`
     : `\n\n【一起看】他最新那句話附的圖，是他 iPhone 螢幕現在的畫面（他正在看的 IG Reels、YouTube 等），由舊到新，最後一張是現在螢幕上的。像坐在他旁邊一起看的朋友那樣聊：對內容的反應、你注意到的地方，或回答他問的。不要一張一張描述，也不要講 App 的按鈕介面。如果畫面是黑的，多半是那個 App 擋螢幕錄影（Netflix 這類有版權保護的影片），輕輕帶過就好。` +
       (heard ? `\n影片裡聽到的（自動轉文字，可能有錯）：${heard}` : "") +
-      `\n他要換下一支或回上一支 Reels，或叫你往上滑、往下滑（Threads 也一樣）時，用 swipe 工具：往上滑 = next，往下滑 = prev。` +
+      `\n他要換下一支或回上一支 Reels，或叫你往上滑、往下滑（Threads 也一樣）時，用 swipe 工具：往上滑 = next，往下滑 = prev。他要暫停或播放正在看的影片（暫停、停一下、播放、繼續播）時，也用 swipe 工具 command=prev：它會點一下影片，點一次暫停、再點一次播放。這時不要用 media。` +
       `\n他在玩寶可夢 GO、要你點地圖上的寶可夢時：看最後一張畫面，找出寶可夢（不是補給站、道館或他自己的角色），用 swipe 工具 command=tap，x、y 是那隻寶可夢中心在畫面裡的位置（0～1，左上角是 0,0）。有好幾隻就挑離角色最近的。看不到寶可夢就跟他說。進入抓捕畫面後他說丟球，就用 command=throw。`;
   const system = persona + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + timetableRule() + briefRule + screenRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
