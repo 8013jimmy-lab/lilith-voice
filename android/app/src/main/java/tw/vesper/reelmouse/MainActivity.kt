@@ -156,11 +156,11 @@ class MainActivity : Activity() {
         col.addView(row(
             button("📍 把游標現在的位置設成中心點") {
                 withMouse { m ->
-                    m.setHomeHere {
+                    m.setHomeHere { msg ->
                         runOnUiThread {
                             fields["homeXPct"]?.setText(prefs.homeXPct.toString())
                             fields["homeYPct"]?.setText(prefs.homeYPct.toString())
-                            toast("中心點存好了，之後改校正數字也不會跑掉")
+                            toast(msg)
                         }
                     }
                 }
@@ -235,7 +235,7 @@ class MainActivity : Activity() {
         val d = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         var recorded: Gesture? = null
         val info = TextView(this).apply {
-            text = "把這個畫面當成 iPhone 螢幕，像在 IG Reels 上「$label」那樣滑一次。\n黃點是中心點。滑完可以重滑，滿意再按儲存。"
+            text = "把這個畫面當成 iPhone 螢幕，像在 IG Reels 上「$label」那樣滑一次。\n會從黃點（中心點）開始重播，所以只看你怎麼滑，從哪裡開始滑都可以。滑完可以重滑，滿意再按儲存。"
             textSize = 15f
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(dp(16), dp(8), dp(16), dp(8))

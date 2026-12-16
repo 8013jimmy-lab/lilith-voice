@@ -120,17 +120,20 @@ class HidMouse(
      * 把游標現在的位置存成中心點（先按「回中心點」或「移到…」，再用 ↑↓←→ 微調，最後按這個）。
      * 存的是從左下角算起的滑鼠單位，之後改校正數字也不會跑掉。
      */
-    fun setHomeHere(onSaved: () -> Unit): String? {
+    fun setHomeHere(onDone: (String) -> Unit): String? {
         return enqueue("sethome") {
             val x = curX; val y = curY
-            if (x == null || y == null) { log("游標位置不確定，先按「回中心點」再微調"); return@enqueue }
+            if (x == null || y == null) {
+                val msg = "沒存到：不知道游標現在在哪。先按「回中心點」或「移到中間」，再用 ↑↓←→ 微調，最後按這個"
+                log(msg); onDone(msg); return@enqueue
+            }
             prefs.homeUnitsX = x.coerceAtLeast(0)
             prefs.homeUnitsY = y.coerceAtLeast(0)
             val (fx, fy) = prefs.homeFraction()
             prefs.homeXPct = (fx * 100).roundToInt().coerceIn(1, 99)
             prefs.homeYPct = (fy * 100).roundToInt().coerceIn(1, 99)
             log("中心點存好了（往右 $x、往上 $y）")
-            onSaved()
+            onDone("中心點存好了，下一支、上一支、丟球都從這裡開始")
         }
     }
 
@@ -183,13 +186,14 @@ class HidMouse(
     }
 
     /**
-     * 重播錄下來的滑動：先慢慢移到錄的起點，按下，照錄的時間和路線移動，最後放開。
+     * 重播錄下來的滑動：先回中心點，按下，照錄的時間和路線（相對於錄的起點）移動，最後放開。
+     * 起點一律用中心點，錄的時候從哪裡開始滑都沒關係。
      * 錄的位置是 0～1，用校正數字（screenW、screenH）乘上「放大 %」換成滑鼠移動量。
      * 滑鼠一筆最多移 127，手指太快時剩下的會留到下一筆補上。
      */
     private fun replay(g: Gesture) {
         val start = g.points.first()
-        pointTo(start.x, start.y)
+        goHome()
         curX = null; curY = null
         val gain = prefs.gestureScalePct.coerceIn(10, 500) / 100f
         val sx = prefs.screenW * gain
