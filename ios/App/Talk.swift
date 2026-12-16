@@ -30,7 +30,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var lBest = "", lLast = Date(), lFinal = false
     private var tapped = false
 
-    private let greetings = ["嗯，我在。", "我在這裡。", "你叫我嗎？", "嗯？我來了。", "你看，我在。"]
+    private let greetings = ["Mm, I'm here.", "I'm right here.", "You called me?", "Hm? I'm here.", "Here I am."]
 
     /// 放開手指時呼叫
     func begin() {
