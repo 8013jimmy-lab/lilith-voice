@@ -69,9 +69,9 @@ class HidMouse(
         adapter?.bondedDevices?.toList()?.sortedBy { it.name ?: "" } ?: emptyList()
 
     // ───────── 手勢 ─────────
-    // 游標平常停在中心點（他自己設的位置），下一個動作直接從那裡開始。
-    // 每個動作做完，才推到左下角撞牆對準、再移回中心點停著，所以下一個動作不用等。
-    // （以前是把移動倒著送回去，但 iPhone 的游標有加速度、碰到按鈕還會被吸過去，倒著送回不到原點，越用越偏。）
+    // 游標平常停在中心點（他自己設的位置）。每個動作從中心點開始，做完把剛剛送出的移動倒著送一次，
+    // 游標就回到中心點，不用每次都跑去角落。
+    // 只有剛連上 iPhone、或按「回中心點」時，才會先推到左下角撞牆歸零，再移到中心點。
 
     /** 下一支：有錄動作就重播錄的；沒有就按住往上拖 */
     fun next() = enqueue("next") {
@@ -179,15 +179,24 @@ class HidMouse(
     /** 倒著送、撞角落時不要記 */
     private var tracking = true
 
-    /** 從中心點開始做 block，做完撞角落對準、停回中心點 */
+    /** 從中心點開始做 block，做完回到中心點 */
     private fun fromCenter(block: () -> Unit) {
         backToCenter()
-        try { block() } finally { homeFromCorner() }
+        try { block() } finally { backToCenter() }
     }
 
-    /** 游標已經停在中心點就什麼都不做；離開過（例如「移到…」或微調沒存）就撞角落對準回來 */
+    /** 把記下來的移動倒著、用一樣的速度送回去，游標就回到中心點 */
     private fun backToCenter() {
-        if (!known || trace.isNotEmpty()) homeFromCorner()
+        if (!known) { homeFromCorner(); return }
+        if (trace.isEmpty()) return
+        val back = trace.reversed()
+        trace.clear()
+        tracking = false
+        try {
+            for (r in back) report(0, -r[0], -r[1], gapMs = r[2].toLong())
+        } finally { tracking = true }
+        trace.clear()
+        sleep(80)
     }
 
     /** 推到左下角撞牆歸零，再慢慢移到中心點 */
@@ -303,7 +312,7 @@ class HidMouse(
     /** 上一次送出的時間。藍牙滑鼠大約每 11 毫秒才能送一筆（QoS 設 11250µs），送太快 iPhone 會漏收，游標就會越跑越偏 */
     private var lastSent = 0L
 
-    /** gapMs：和上一筆至少隔多久 */
+    /** gapMs：和上一筆至少隔多久（倒著送回中心點時，照原本的間隔，iPhone 的加速度才會一樣） */
     private fun report(buttons: Int, dx: Int, dy: Int, gapMs: Long = 12) {
         val h = hid ?: return
         val d = host ?: return
