@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.view.MotionEvent
 import android.view.View
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * 在 OPPO 螢幕上錄下來的一次滑動。
@@ -31,6 +32,27 @@ class Gesture(val points: List<Point>) {
             }
         }
         return points.last().x to points.last().y
+    }
+
+    /**
+     * 去掉頭尾手指沒在動的部分：按下後還沒開始動、放開前停住不動，
+     * 重播時會變成「按著不動」，iPhone 可能把它當成點一下或長按。
+     * 起點仍然是原本按下的位置，只是時間從開始動的那一刻算。
+     */
+    fun trimmed(still: Float = 0.01f): Gesture {
+        val s = points.first()
+        val e = points.last()
+        fun far(p: Point, q: Point) = abs(p.x - q.x) + abs(p.y - q.y) > still
+        val first = points.indexOfFirst { far(it, s) }
+        val last = points.indexOfLast { far(it, e) }
+        if (first < 0 || last < 0) return this
+        val from = (first - 1).coerceAtLeast(0)
+        val to = (last + 1).coerceAtMost(points.size - 1)
+        if (to <= from) return this
+        val t0 = points[from].t
+        val kept = points.subList(from, to + 1).map { Point(it.t - t0, it.x, it.y) }.toMutableList()
+        kept[0] = Point(0, s.x, s.y) // 起點固定在按下的位置
+        return Gesture(kept)
     }
 
     /** 存進 SharedPreferences 的文字：「t,x,y;t,x,y;…」 */

@@ -228,11 +228,14 @@ class HidMouse(
         sleep(80)
     }
 
-    /** 按下 → 往上／下拖 → 還在動的時候放開 */
+    /**
+     * 按下 → 馬上開始拖 → 還在動的時候放開。
+     * 按下後不停頓：按著不動的時間越長，iPhone 越可能把它當成點一下（點到廣告、暫停）。
+     */
     private fun drag(up: Boolean, dist: Int, stepIn: Int) {
         val dir = if (up) -1 else 1
         val step = stepIn.coerceIn(1, 127)
-        report(1, 0, 0); sleep(40)
+        report(1, 0, 0)
         var left = dist
         while (left > 0) {
             val s = min(step, left)
@@ -248,12 +251,13 @@ class HidMouse(
      * 錄的位置是 0～1，用校正數字（screenW、screenH）乘上「放大 %」換成滑鼠移動量。
      * 滑鼠一筆最多移 127，手指太快時剩下的會留到下一筆補上。
      */
-    private fun replay(g: Gesture) {
+    private fun replay(recorded: Gesture) {
+        val g = recorded.trimmed()
         val start = g.points.first()
         val gain = prefs.gestureScalePct.coerceIn(10, 500) / 100f
         val sx = prefs.screenW * gain
         val sy = prefs.screenH * gain
-        report(1, 0, 0); sleep(40)
+        report(1, 0, 0) // 按下後馬上開始動，不停頓
         val t0 = System.currentTimeMillis()
         val end = g.durationMs
         var sentX = 0
