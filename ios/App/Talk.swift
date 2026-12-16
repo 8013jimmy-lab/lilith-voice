@@ -1,5 +1,6 @@
 // 主畫面的對話：叫來金星、放開手指 → 她先說一句 → 開麥克風聽你講 → 問網站 → 用她的聲音回 → 再聽一下
 // 需要：Info.plist 的 NSMicrophoneUsageDescription、NSSpeechRecognitionUsageDescription
+import Combine
 import AVFoundation
 import Speech
 import SwiftUI

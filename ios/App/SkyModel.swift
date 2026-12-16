@@ -1,5 +1,6 @@
 // 主畫面的天空：太陽、月亮、金星、星星的真實位置（台中），天空顏色、四季，和台中現在的天氣
 // 位置用簡化的天文公式在手機上算，不用網路；天氣每 20 分鐘從 Open-Meteo 抓一次（免費、不用金鑰）
+import Combine
 import Foundation
 import SwiftUI
 

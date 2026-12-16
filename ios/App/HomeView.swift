@@ -2,6 +2,7 @@
 // 房間、城市、樹各三張圖（白天、黃昏、晚上）照太陽高度慢慢換；時鐘顯示現在時間和台中氣溫。
 // 按住窗外的天空，金星會從她真實的位置飛過來，在你手指旁慢慢轉圈；放開就開始聊天。
 // 圖片放在 Assets.xcassets：VesperRoomDay/Dusk/Night、VesperCityDay/Dusk/Night、VesperTreesDay/Dusk/Night
+import Combine
 import SwiftUI
 
 // MARK: - 圖片座標（原圖 853×1845）和螢幕座標的換算
