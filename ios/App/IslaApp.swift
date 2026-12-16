@@ -31,6 +31,9 @@ struct ContentView: View {
     @State private var busy = false
     @State private var player: AVAudioPlayer?
     @State private var speedLines = SpeedLog.lines
+    @State private var useANE = Settings.shared.useANE
+    @State private var aneStatus = ""
+    @State private var aneBusy = false
 
     var body: some View {
         NavigationStack {
@@ -73,6 +76,17 @@ struct ContentView: View {
                     }
                 }
                 Section {
+                    Toggle("背景換聲用神經引擎", isOn: $useANE)
+                        .onChange(of: useANE) { _, on in Settings.shared.useANE = on }
+                    Button(aneBusy ? "準備中…" : "準備神經引擎") { Task { await prepareANE() } }
+                        .disabled(aneBusy)
+                    if !aneStatus.isEmpty {
+                        Text(aneStatus).font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: { Text("換聲速度（捷徑）") } footer: {
+                    Text("第一次要先按「準備神經引擎」，App 開著等它跑完，可能要好幾分鐘。準備好會自動打開開關。之後看「速度紀錄」的換聲秒數，變慢或出錯就關掉，回到 CPU。")
+                }
+                Section {
                     LabeledContent(subLead >= 0 ? "提早 \(String(format: "%.1f", subLead)) 秒" : "延後 \(String(format: "%.1f", -subLead)) 秒") {
                         Slider(value: $subLead, in: -1...1.5, step: 0.1) { _ in Settings.shared.subLead = subLead }
                     }
@@ -104,6 +118,22 @@ struct ContentView: View {
                 catch { status = "載入失敗：\(error.localizedDescription)" }
             }
         }
+    }
+
+    private func prepareANE() async {
+        aneBusy = true
+        aneStatus = "準備中…手機會變熱，App 先不要關"
+        do {
+            let secs = try await Isla.shared.prepareANE { msg in
+                Task { @MainActor in aneStatus = msg }
+            }
+            Settings.shared.useANE = true
+            useANE = true
+            aneStatus = "準備好了，花了 \(Int(secs)) 秒。開關已打開，從捷徑叫她試試看"
+        } catch {
+            aneStatus = "準備失敗：\(error.localizedDescription)（開關沒動）"
+        }
+        aneBusy = false
     }
 
     private func speak() async {

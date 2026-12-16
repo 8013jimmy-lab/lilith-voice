@@ -219,12 +219,37 @@ final class VoiceEngine {
         return dst
     }
 
+    /// 現在用哪種晶片：前景 GPU；背景預設 CPU，開了神經引擎就用神經引擎
+    var unitsName: String {
+        background ? (Settings.shared.useANE ? "背景 神經引擎" : "背景 CPU") : "前景 GPU"
+    }
+
+    /// 先在前景把每種長度的模型用神經引擎編譯一次（第一次很久），之後背景載入就快了
+    func prepareANE(progress: (String) -> Void) throws {
+        var urls = [contentvecURL, voiceURL]
+        if let p = pitchURL { urls.append(p) }
+        let buckets = config.buckets
+        for (i, sec) in buckets.enumerated() {
+            progress("準備中 \(i + 1)/\(buckets.count)（\(sec) 秒長度）…")
+            for url in urls {
+                let cfg = MLModelConfiguration()
+                cfg.computeUnits = .cpuAndNeuralEngine
+                cfg.functionName = "s\(sec)"
+                let t = Date()
+                _ = try MLModel(contentsOf: url, configuration: cfg)
+                print("[Isla] 神經引擎準備 \(url.lastPathComponent)/s\(sec)，\(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
+            }
+        }
+    }
+
     private func model(_ url: URL, function: String) throws -> MLModel {
-        let key = url.lastPathComponent + "/" + function + (background ? "/cpu" : "/gpu")
+        let ane = background && Settings.shared.useANE
+        let key = url.lastPathComponent + "/" + function + (background ? (ane ? "/ane" : "/cpu") : "/gpu")
         if let m = loaded[key] { return m }
         let cfg = MLModelConfiguration()
-        // 神經引擎（ANE）第一次編譯這麼大的模型會卡很久，所以前景用 CPU＋GPU；背景不能用 GPU，只用 CPU
-        cfg.computeUnits = background ? .cpuOnly : .cpuAndGPU
+        // 前景用 CPU＋GPU；背景不能用 GPU，所以用 CPU，或（開了開關）神經引擎。
+        // 神經引擎第一次編譯這麼大的模型會卡很久，所以要先在 App 裡按「準備神經引擎」
+        cfg.computeUnits = background ? (ane ? .cpuAndNeuralEngine : .cpuOnly) : .cpuAndGPU
         cfg.functionName = function
         let t = Date()
         print("[Isla] 載入 \(key)…")

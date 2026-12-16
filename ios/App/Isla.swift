@@ -19,6 +19,13 @@ actor Isla {
     /// 先把模型載入記憶體，第一句就不會等太久
     func warmUp() throws { _ = try loadEngine() }
 
+    /// 用神經引擎把每種長度都編譯一次（App 開著的時候按）
+    func prepareANE(progress: @escaping @Sendable (String) -> Void) throws -> Double {
+        let t = Date()
+        try loadEngine().prepareANE(progress: progress)
+        return Date().timeIntervalSince(t)
+    }
+
     struct Result {
         let url: URL
         let seconds: Double
@@ -43,7 +50,7 @@ actor Isla {
         cleanOld(except: url)
         let f = { (a: Date, b: Date) in String(format: "%.1f", b.timeIntervalSince(a)) }
         return Result(url: url, seconds: Double(out.count) / Double(e.config.sr),
-                      timing: "載入模型 \(f(t0, t1)) 秒・底聲 \(f(t1, t2)) 秒・換聲 \(f(t2, t3)) 秒（\(background ? "背景 CPU" : "前景 GPU")）",
+                      timing: "載入模型 \(f(t0, t1)) 秒・底聲 \(f(t1, t2)) 秒・換聲 \(f(t2, t3)) 秒（\(e.unitsName)）",
                       samples: out, sr: e.config.sr)
     }
 
