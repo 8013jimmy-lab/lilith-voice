@@ -104,11 +104,16 @@ struct WatchAskIntent: AppIntent {
     @Parameter(title: "回傳完整 JSON", default: false)
     var fullJSON: Bool
 
+    /// 主捷徑用：她回 swipe 時直接叫 OPPO 滑，捷徑不用另外分支
+    @Parameter(title: "叫 OPPO 滑", default: false)
+    var autoSwipe: Bool
+
     static var parameterSummary: some ParameterSummary {
         Summary("讓 Vesper 看著畫面回答 \(\.$text)") {
             \.$ctx
             \.$speak
             \.$fullJSON
+            \.$autoSwipe
         }
     }
 
@@ -117,8 +122,13 @@ struct WatchAskIntent: AppIntent {
         if clean.isEmpty && ScreenShared.recentFrames().isEmpty {
             throw VoiceError.badOutput("還沒開始螢幕廣播：控制中心長按錄影鍵，選 Vesper，按開始廣播")
         }
-        let json = try await ScreenWatch.ask(clean, ctx: ctx.trimmingCharacters(in: .whitespacesAndNewlines))
+        var json = try await ScreenWatch.ask(clean, ctx: ctx.trimmingCharacters(in: .whitespacesAndNewlines))
         let reply = json["text"] as? String ?? ""
+        if autoSwipe, json["action"] as? String == "swipe", let cmd = json["command"] as? String, !cmd.isEmpty {
+            // 滑不成也照樣回話；把錯誤放進 JSON 的 swipeError，捷徑想看再看
+            do { try await ReelMouse.shared.send(ReelSwipeIntent.normalize(cmd)) }
+            catch { json["swipeError"] = error.localizedDescription }
+        }
         if speak, !reply.isEmpty {
             let active = await MainActor.run { UIApplication.shared.applicationState == .active }
             let r = try await Isla.shared.speak(reply, background: !active)
@@ -131,50 +141,6 @@ struct WatchAskIntent: AppIntent {
             return .result(value: String(data: data, encoding: .utf8) ?? "{}")
         }
         return .result(value: reply)
-    }
-}
-
-/// 一個動作包完「看著」捷徑：問你要說什麼 → 帶著螢幕畫面問 Vesper → 她叫 OPPO 滑就滑 → 用她的聲音回你
-/// 捷徑裡只要放這一個；也可以直接跟 Siri 說「用 Vesper 看著聊」
-struct WatchChatIntent: AppIntent {
-    static let title: LocalizedStringResource = "Vesper 看著聊"
-    static let description = IntentDescription("問你要說什麼，連同螢幕廣播的畫面給 Vesper。她要滑 Reels / Threads 就直接叫 OPPO 滑，再用她的聲音回你。")
-    static let openAppWhenRun: Bool = false
-
-    @Parameter(title: "你說的話", requestValueDialog: IntentDialog("要跟 Vesper 說什麼？"))
-    var text: String
-
-    @Parameter(title: "用 Vesper 的聲音念", default: true)
-    var speak: Bool
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("跟 Vesper 看著聊 \(\.$text)") {
-            \.$speak
-        }
-    }
-
-    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
-        // 沒給文字時，系統會先用上面的 requestValueDialog 問你（Siri 用說的、捷徑跳輸入框，可以按麥克風）
-        let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !said.isEmpty else { throw VoiceError.badOutput("沒聽到你說什麼") }
-
-        let json = try await ScreenWatch.ask(said)
-        var reply = json["text"] as? String ?? ""
-
-        // 她要滑就先滑（滑不成也照樣回話，只是補一句）
-        if json["action"] as? String == "swipe", let cmd = json["command"] as? String, !cmd.isEmpty {
-            do { try await ReelMouse.shared.send(ReelSwipeIntent.normalize(cmd)) }
-            catch { reply += (reply.isEmpty ? "" : "\n") + "（OPPO 沒滑成：\(error.localizedDescription)）" }
-        }
-
-        if speak, !reply.isEmpty {
-            let active = await MainActor.run { UIApplication.shared.applicationState == .active }
-            let r = try await Isla.shared.speak(reply, background: !active)
-            let secs = try await NotifySound.post(r.samples, sr: r.sr, text: reply)
-            try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000))
-            return .result(value: reply, dialog: IntentDialog(""))
-        }
-        return .result(value: reply, dialog: IntentDialog("\(reply)"))
     }
 }
 
