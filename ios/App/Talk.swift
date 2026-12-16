@@ -181,13 +181,20 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         req.shouldReportPartialResults = true
         if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
         // 每次都用新的 AVAudioEngine，才會拿到切換後的麥克風格式
+        // 麥克風格式還是 0 Hz 的話（硬體還沒切好），重新啟動一次再試；裝上去前一定要檢查，不然 App 會直接關掉
+        var engine = AVAudioEngine()
+        var fmt = engine.inputNode.outputFormat(forBus: 0)
+        if !Self.usable(engine.inputNode, fmt) {
+            try? AVAudioSession.sharedInstance().setActive(false)
+            try? Self.talkSession()
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            engine = AVAudioEngine()
+            fmt = engine.inputNode.outputFormat(forBus: 0)
+        }
+        guard Self.usable(engine.inputNode, fmt) else { note = "麥克風還沒準備好，再按一次天空試試"; return nil }
         stopListening()
-        let engine = AVAudioEngine()
         self.engine = engine
         let input = engine.inputNode
-        let fmt = input.outputFormat(forBus: 0)
-        let hw = input.inputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0, hw.sampleRate == fmt.sampleRate else { note = "找不到麥克風"; return nil }
         Self.tap(input, fmt, req)
         tapped = true
         engine.prepare()
@@ -213,6 +220,11 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         stopListening()
         req.endAudio()
         return best.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func usable(_ input: AVAudioInputNode, _ fmt: AVAudioFormat) -> Bool {
+        let hw = input.inputFormat(forBus: 0)
+        return fmt.sampleRate > 0 && fmt.channelCount > 0 && hw.sampleRate == fmt.sampleRate && hw.channelCount > 0
     }
 
     /// 整段對話都用同一種音訊模式（能播也能錄），中途不切換，麥克風才不會出錯
