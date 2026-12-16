@@ -49,13 +49,9 @@ final class VoiceEngine {
     private var dftCos: [Float] = []     // [1024 * 513]，已乘上 Hann 窗
     private var dftSin: [Float] = []
     private var loaded: [String: MLModel] = [:]
-    /// 在背景（捷徑呼叫）時 iOS 不准用 GPU，只能用 CPU。
-    /// 換模式時把已載入的模型清掉，免得 GPU 版和 CPU 版同時佔記憶體被系統砍掉
-    var background = false {
-        didSet {
-            if background != oldValue { loaded.removeAll(); loadOrder.removeAll() }
-        }
-    }
+    /// 是不是從捷徑在背景叫的（只影響神經引擎開關和速度紀錄的標示）。
+    /// 前景、背景現在都用 CPU，所以換模式不用清掉已載入的模型，不會每次重新載入
+    var background = false
     private var loadOrder: [String] = []
     private var index: [Float] = []      // [indexN * dim]
     private var indexNorms: [Float] = []
@@ -132,9 +128,12 @@ final class VoiceEngine {
     private func convertOne(_ audio16: [Float], indexRate: Float, pitchShift: Double) throws -> [Float] {
         let pad = Self.sr16
         let x = Self.reflectPad(audio16, pad)
-        guard let sec = config.buckets.first(where: { $0 * Self.sr16 >= x.count }) else {
+        let fits = config.buckets.filter { $0 * Self.sr16 >= x.count }
+        guard let smallest = fits.first else {
             throw VoiceError.badOutput("太長了（\(x.count / Self.sr16) 秒）")
         }
+        // 已經載入的長度裝得下就直接用（後面補零），不用為了短一點的長度重新載入模型（每次要好幾秒）
+        let sec = fits.first(where: { isLoaded(sec: $0) }) ?? smallest
         let T = sec * 100
         var pLen = x.count / Self.hop
 
@@ -248,9 +247,9 @@ final class VoiceEngine {
     private var usedModels: Set<String> = []
     private var usedANE: Set<String> = []
 
-    /// 現在用哪種晶片：前景 GPU；背景預設 CPU，開了神經引擎就標幾個模型用了神經引擎
+    /// 現在用哪種晶片：前景 CPU；背景預設 CPU，開了神經引擎就標幾個模型用了神經引擎
     var unitsName: String {
-        guard background else { return "前景 GPU" }
+        guard background else { return "前景 CPU" }
         if usedANE.isEmpty { return "背景 CPU" }
         return usedANE.count == usedModels.count ? "背景 神經引擎" : "背景 神經引擎 \(usedANE.count)/\(usedModels.count)"
     }
@@ -291,17 +290,38 @@ final class VoiceEngine {
         return lines
     }
 
+    private func useANE(_ base: String) -> Bool {
+        background && Settings.shared.useANE && Self.aneOK.contains(base)
+    }
+
+    private func cacheKey(_ url: URL, _ function: String) -> String {
+        let base = url.lastPathComponent + "/" + function
+        return base + (useANE(base) ? "/ane" : "/cpu")
+    }
+
+    /// 這個長度的三個模型是不是都已經在記憶體裡
+    private func isLoaded(sec: Int) -> Bool {
+        var urls = [contentvecURL, voiceURL]
+        if let p = pitchURL { urls.append(p) }
+        return urls.allSatisfy { loaded[cacheKey($0, "s\(sec)")] != nil }
+    }
+
     private func model(_ url: URL, function: String) throws -> MLModel {
         let base = url.lastPathComponent + "/" + function
-        let ane = background && Settings.shared.useANE && Self.aneOK.contains(base)
+        let ane = useANE(base)
         usedModels.insert(url.lastPathComponent)
         if ane { usedANE.insert(url.lastPathComponent) }
-        let key = base + (background ? (ane ? "/ane" : "/cpu") : "/gpu")
-        if let m = loaded[key] { return m }
+        let key = cacheKey(url, function)
+        if let m = loaded[key] {
+            // 最近用過的排到最後，最久沒用的先丟
+            loadOrder.removeAll { $0 == key }
+            loadOrder.append(key)
+            return m
+        }
         let cfg = MLModelConfiguration()
-        // 前景用 CPU＋GPU；背景不能用 GPU，所以用 CPU，或（開了開關）神經引擎。
-        // 神經引擎第一次編譯這麼大的模型會卡很久，所以要先在 App 裡按「準備神經引擎」
-        cfg.computeUnits = background ? (ane ? .cpuAndNeuralEngine : .cpuOnly) : .cpuAndGPU
+        // 前景、背景都用 CPU：量過 GPU 沒比較快，還偶爾卡很久，而且兩種混用會一直重新載入。
+        // 開了神經引擎開關、而且這個模型準備成功過，背景才用神經引擎
+        cfg.computeUnits = ane ? .cpuAndNeuralEngine : .cpuOnly
         cfg.functionName = function
         let t = Date()
         print("[Isla] 載入 \(key)…")
@@ -310,8 +330,8 @@ final class VoiceEngine {
         print("[Isla] 載入 \(key) 完成，\(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
         loaded[key] = m
         loadOrder.append(key)
-        // 最多同時留 3 個（一種長度的三個模型），省記憶體
-        while loadOrder.count > 3 { loaded.removeValue(forKey: loadOrder.removeFirst()) }
+        // 最多同時留 6 個（兩種長度各三個模型），省記憶體
+        while loadOrder.count > 6 { loaded.removeValue(forKey: loadOrder.removeFirst()) }
         return m
     }
 
