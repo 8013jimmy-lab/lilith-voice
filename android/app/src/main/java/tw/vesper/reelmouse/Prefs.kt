@@ -101,6 +101,20 @@ class Prefs(context: Context) {
         get() = sp.getInt("homeYPct", 88)
         set(v) = sp.edit().putInt("homeYPct", v).apply()
 
+    // ───── 錄下來的手勢（下一支／上一支） ─────
+    /** 錄的動作 name 是 "next" 或 "prev"；null 表示沒錄，用上面的拖曳設定 */
+    fun gesture(name: String): Gesture? = Gesture.decode(sp.getString("gesture_$name", null))
+
+    fun setGesture(name: String, g: Gesture?) {
+        if (g == null) sp.edit().remove("gesture_$name").apply()
+        else sp.edit().putString("gesture_$name", g.encode()).apply()
+    }
+
+    /** 重播錄的動作時放大多少（%）。100 = 照錄的比例（以「校正：最左到最右／最底到最頂」換算） */
+    var gestureScalePct: Int
+        get() = sp.getInt("gestureScalePct", 100)
+        set(v) = sp.edit().putInt("gestureScalePct", v).apply()
+
     /** 最後連過的 iPhone（藍牙位址），開 App 時自動重連 */
     var hostAddress: String?
         get() = sp.getString("host", null)

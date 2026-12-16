@@ -11,6 +11,7 @@ import android.content.Context
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 讓這支手機在 iPhone 眼裡變成一個藍牙滑鼠（Android 9 以後的 BluetoothHidDevice）。
@@ -71,11 +72,19 @@ class HidMouse(
     // 每個動作都從「中心點」開始、做完回到中心點。中心點是他自己選的位置（同時能滑 Reels、也剛好在寶貝球上）。
     // 回中心點的方法固定：先推到左下角撞牆，再用慢速移到中心點，所以不管游標原本在哪，起點都一樣。
 
-    /** 下一支：從中心點按住往上拖 */
-    fun next() = enqueue("next") { goHome(); drag(up = true, prefs.dragDistance, prefs.step); goHome() }
+    /** 下一支：有錄動作就重播錄的；沒有就從中心點按住往上拖 */
+    fun next() = enqueue("next") {
+        val g = prefs.gesture("next")
+        if (g != null) replay(g) else { goHome(); drag(up = true, prefs.dragDistance, prefs.step) }
+        goHome()
+    }
 
-    /** 上一支：從中心點按住往下拖 */
-    fun prev() = enqueue("prev") { goHome(); drag(up = false, prefs.dragDistance, prefs.step); goHome() }
+    /** 上一支：有錄動作就重播錄的；沒有就從中心點按住往下拖 */
+    fun prev() = enqueue("prev") {
+        val g = prefs.gesture("prev")
+        if (g != null) replay(g) else { goHome(); drag(up = false, prefs.dragDistance, prefs.step) }
+        goHome()
+    }
 
     /** 寶可夢：從中心點（寶貝球）按住快速往上甩 */
     fun throwBall() = enqueue("throw") { goHome(); drag(up = true, prefs.throwDistance, prefs.throwStep); sleep(150); goHome() }
@@ -134,6 +143,42 @@ class HidMouse(
             val s = min(step, left)
             report(1, 0, dir * s)
             left -= s
+        }
+        release()
+        sleep(120)
+    }
+
+    /**
+     * 重播錄下來的滑動：先慢慢移到錄的起點，按下，照錄的時間和路線移動，最後放開。
+     * 錄的位置是 0～1，用校正數字（screenW、screenH）乘上「放大 %」換成滑鼠移動量。
+     * 滑鼠一筆最多移 127，手指太快時剩下的會留到下一筆補上。
+     */
+    private fun replay(g: Gesture) {
+        val start = g.points.first()
+        pointTo(start.x, start.y)
+        val gain = prefs.gestureScalePct.coerceIn(10, 500) / 100f
+        val sx = prefs.screenW * gain
+        val sy = prefs.screenH * gain
+        report(1, 0, 0); sleep(40)
+        val t0 = System.currentTimeMillis()
+        val end = g.durationMs
+        var sentX = 0
+        var sentY = 0
+        while (true) {
+            val now = System.currentTimeMillis() - t0
+            val (x, y) = g.at(min(now, end))
+            val dx = (((x - start.x) * sx).roundToInt() - sentX).coerceIn(-127, 127)
+            val dy = (((y - start.y) * sy).roundToInt() - sentY).coerceIn(-127, 127)
+            if (dx != 0 || dy != 0) {
+                report(1, dx, dy)
+                sentX += dx
+                sentY += dy
+            } else if (now >= end) {
+                break // 錄的時間到了，也都送完了
+            } else {
+                sleep(8)
+            }
+            if (now > end + 5000) break // 保險：不要一直按著
         }
         release()
         sleep(120)

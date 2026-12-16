@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,9 +14,11 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -26,6 +29,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var logView: TextView
+    private lateinit var gestureInfo: TextView
     private lateinit var prefs: Prefs
     private val fields = mutableMapOf<String, EditText>()
 
@@ -116,6 +120,19 @@ class MainActivity : Activity() {
             button("✖️ 關掉") { withMouse { it.close() } },
         ))
 
+        col.addView(header("錄動作（下一支／上一支照你滑的方式重播）"))
+        gestureInfo = TextView(this).apply { textSize = 14f }
+        col.addView(gestureInfo)
+        col.addView(row(
+            button("✍️ 錄下一支") { recordGesture("next", "下一支") },
+            button("✍️ 錄上一支") { recordGesture("prev", "上一支") },
+        ))
+        col.addView(row(
+            button("清掉下一支") { prefs.setGesture("next", null); showGestureInfo(); toast("下一支改回用拖曳") },
+            button("清掉上一支") { prefs.setGesture("prev", null); showGestureInfo(); toast("上一支改回用拖曳") },
+        ))
+        showGestureInfo()
+
         col.addView(header("校正點擊位置（看游標有沒有停在對的地方）"))
         col.addView(row(
             button("移到中間") { withMouse { it.pointAt(0.5f, 0.5f) } },
@@ -140,6 +157,7 @@ class MainActivity : Activity() {
         col.addView(header("4. 手勢設定"))
         col.addView(field("dragDistance", "往上／往下拖多遠", prefs.dragDistance))
         col.addView(field("step", "每一步移動多少（大＝快，最多 127）", prefs.step))
+        col.addView(field("gestureScalePct", "錄的動作放大（%，100 = 照錄的）", prefs.gestureScalePct))
         col.addView(field("homeXPct", "中心點：左右（%，左 0／右 100）", prefs.homeXPct))
         col.addView(field("homeYPct", "中心點：上下（%，上 0／下 100）放在寶貝球上", prefs.homeYPct))
         col.addView(field("okXPct", "確定按鈕：左右（%，左 0／右 100）", prefs.okXPct))
@@ -190,6 +208,56 @@ class MainActivity : Activity() {
         action(s.mouse)?.let { toast(it) }
     }
 
+    private fun showGestureInfo() {
+        fun line(name: String, label: String): String {
+            val g = prefs.gesture(name) ?: return "$label：沒錄，用拖曳設定"
+            return "$label：重播錄的動作（${g.durationMs} 毫秒）"
+        }
+        gestureInfo.text = line("next", "⬆︎ 下一支") + "\n" + line("prev", "⬇︎ 上一支")
+    }
+
+    /** 全螢幕錄製畫面：這支 OPPO 的螢幕當作 iPhone 的螢幕，用手指滑一次 */
+    @Suppress("DEPRECATION")
+    private fun recordGesture(name: String, label: String) {
+        val d = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        var recorded: Gesture? = null
+        val info = TextView(this).apply {
+            text = "把這個畫面當成 iPhone 螢幕，像在 IG Reels 上「$label」那樣滑一次。\n黃點是中心點。滑完可以重滑，滿意再按儲存。"
+            textSize = 15f
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val pad = GesturePadView(this, prefs.homeXPct / 100f, prefs.homeYPct / 100f) { g ->
+            recorded = g
+            info.text = "錄到了：${g.durationMs} 毫秒、${g.points.size} 個點。滿意就按儲存，不然再滑一次。"
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(row(
+                button("儲存") {
+                    val g = recorded ?: return@button toast("還沒錄到，先滑一次")
+                    prefs.setGesture(name, g)
+                    showGestureInfo()
+                    toast("存好了，$label 會照這個滑法")
+                    d.dismiss()
+                },
+                button("取消") { d.dismiss() },
+            ))
+            addView(info)
+        }
+        val root = FrameLayout(this).apply {
+            addView(pad, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        }
+        d.setContentView(root)
+        // 藏起導覽列，免得從下面往上滑變成回主畫面
+        d.window?.decorView?.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+        d.show()
+    }
+
     private fun pickHost() {
         val s = MouseService.instance ?: return toast("服務沒開")
         val devices = s.mouse.bondedDevices()
@@ -204,6 +272,7 @@ class MainActivity : Activity() {
         fun v(k: String, def: Int) = fields[k]?.text?.toString()?.toIntOrNull()?.coerceAtLeast(1) ?: def
         prefs.dragDistance = v("dragDistance", prefs.dragDistance)
         prefs.step = v("step", prefs.step).coerceAtMost(127)
+        prefs.gestureScalePct = v("gestureScalePct", prefs.gestureScalePct).coerceIn(10, 500)
         prefs.homeXPct = v("homeXPct", prefs.homeXPct).coerceIn(1, 99)
         prefs.homeYPct = v("homeYPct", prefs.homeYPct).coerceIn(1, 99)
         prefs.okXPct = v("okXPct", prefs.okXPct).coerceIn(1, 99)
