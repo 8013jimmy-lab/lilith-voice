@@ -43,7 +43,7 @@ actor Isla {
         cleanOld(except: url)
         let f = { (a: Date, b: Date) in String(format: "%.1f", b.timeIntervalSince(a)) }
         return Result(url: url, seconds: Double(out.count) / Double(e.config.sr),
-                      timing: "載入 \(f(t0, t1))s・底聲 \(f(t1, t2))s・換聲 \(f(t2, t3))s",
+                      timing: "載入模型 \(f(t0, t1)) 秒・底聲 \(f(t1, t2)) 秒・換聲 \(f(t2, t3)) 秒（\(background ? "背景 CPU" : "前景 GPU")）",
                       samples: out, sr: e.config.sr)
     }
 
@@ -54,4 +54,31 @@ actor Isla {
             try? FileManager.default.removeItem(at: f)
         }
     }
+}
+
+/// 速度紀錄：從捷徑叫她時，每一段花了幾秒。存在手機裡，App 的「速度紀錄」看得到（最新的在最上面，留 30 筆）
+enum SpeedLog {
+    private static let key = "speedLog"
+    private static let lock = NSLock()
+
+    static func stamp(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss.S"
+        return f.string(from: d)
+    }
+
+    static func secs(_ a: Date, _ b: Date = Date()) -> String { String(format: "%.1f", b.timeIntervalSince(a)) }
+
+    /// start：這段從什麼時候開始（看兩段之間隔多久，就知道捷徑本身花了多少）
+    static func add(_ name: String, start: Date, _ detail: String) {
+        let line = "\(stamp(start)) \(name)：\(detail)（共 \(secs(start)) 秒）"
+        print("[Speed] \(line)")
+        lock.lock(); defer { lock.unlock() }
+        var a = UserDefaults.standard.stringArray(forKey: key) ?? []
+        a.insert(line, at: 0)
+        UserDefaults.standard.set(Array(a.prefix(30)), forKey: key)
+    }
+
+    static var lines: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
 }

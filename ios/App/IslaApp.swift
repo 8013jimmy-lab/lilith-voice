@@ -30,6 +30,7 @@ struct ContentView: View {
     @State private var status = "還沒試聽"
     @State private var busy = false
     @State private var player: AVAudioPlayer?
+    @State private var speedLines = SpeedLog.lines
 
     var body: some View {
         NavigationStack {
@@ -39,6 +40,21 @@ struct ContentView: View {
                     Button(busy ? "處理中…" : "▶︎ 用 Vesper 的聲音念") { Task { await speak() } }
                         .disabled(busy || text.isEmpty)
                     Text(status).font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    if speedLines.isEmpty {
+                        Text("還沒有紀錄：從捷徑叫她一次再回來看").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(speedLines.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption.monospacedDigit())
+                    }
+                    HStack {
+                        Button("重新整理") { speedLines = SpeedLog.lines }
+                        Spacer()
+                        Button("清掉", role: .destructive) { SpeedLog.clear(); speedLines = [] }
+                    }.buttonStyle(.borderless)
+                } header: { Text("速度紀錄") } footer: {
+                    Text("最新的在最上面。每行最前面是那段開始的時間，和上一段結束差多少，就是捷徑本身花的時間。")
                 }
                 ScreenWatchSection()
                 ReelMouseSection()
@@ -79,6 +95,9 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Vesper")
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                speedLines = SpeedLog.lines
+            }
             .task {
                 status = "載入模型中…"
                 do { try await Isla.shared.warmUp(); status = "模型已載入，可以試聽" }

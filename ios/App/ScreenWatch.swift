@@ -52,13 +52,22 @@ enum ScreenWatch {
         guard !s.password.isEmpty, let url = URL(string: s.siteURL.trimmingCharacters(in: .whitespaces) + "/api/chat") else {
             throw VoiceError.badOutput("Vesper App 裡還沒填網站密碼")
         }
+        let t0 = Date()
         let frames = ScreenShared.recentFrames()
         var body: [String: Any] = ["text": text]
         if !ctx.isEmpty { body["ctx"] = ctx }   // 主捷徑原本放在網址 &ctx= 的東西
+        var heardInfo = "沒開直播"
         if !frames.isEmpty {
             body["frames"] = frames.map { ["data": $0.0.base64EncodedString(), "ago": Int($0.1.rounded())] }
-            if let heard = await heardText(), !heard.isEmpty { body["heard"] = heard }
+            let th = Date()
+            if listenLang == "off" { heardInfo = "畫面 \(frames.count) 張・影片聲音不聽" }
+            else {
+                let heard = await heardText()
+                if let heard, !heard.isEmpty { body["heard"] = heard }
+                heardInfo = "畫面 \(frames.count) 張・聽影片 \(SpeedLog.secs(th)) 秒"
+            }
         }
+        let tr = Date()
         var req = URLRequest(url: url, timeoutInterval: 45)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -71,6 +80,7 @@ enum ScreenWatch {
         }
         var out = json
         out["watched"] = frames.count   // 這次附了幾張畫面（0 = 沒在廣播）
+        SpeedLog.add("看著回答", start: t0, "\(heardInfo)・網站回覆 \(SpeedLog.secs(tr)) 秒")
         return out
     }
 }
@@ -130,9 +140,12 @@ struct WatchAskIntent: AppIntent {
             catch { json["swipeError"] = error.localizedDescription }
         }
         if speak, !reply.isEmpty {
+            let ts = Date()
             let active = await MainActor.run { UIApplication.shared.applicationState == .active }
             let r = try await Isla.shared.speak(reply, background: !active)
+            let tp = Date()
             let secs = try await NotifySound.post(r.samples, sr: r.sr, text: reply)
+            SpeedLog.add("看著回答・念", start: ts, "\(r.timing)・發通知 \(SpeedLog.secs(tp)) 秒")
             try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000))
         }
         if fullJSON {

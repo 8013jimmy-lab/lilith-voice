@@ -49,14 +49,18 @@ struct SpeakAndPlayIntent: AudioPlaybackIntent {
     func perform() async throws -> some IntentResult {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw VoiceError.badOutput("捷徑給的文字是空的（「文字」欄選錯變數了嗎？）") }
+        let t0 = Date()
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         let r = try await Isla.shared.speak(clean, background: !active)
+        let tp = Date()
         do {
             try await IslaPlayer.shared.play(r.url)
+            SpeedLog.add("念出來", start: t0, "\(r.timing)・開始播 \(SpeedLog.secs(tp)) 秒")
         } catch {
             // 背景搶不到聲音（例如 YouTube Music 正在播）→ 改用通知音效念（這時通知是有聲音的）
             print("[Isla] 直接播放失敗：\(error)，改用通知音效")
             let secs = try await NotifySound.post(r.samples, sr: r.sr, text: clean)
+            SpeedLog.add("念出來（改用通知）", start: t0, "\(r.timing)・發通知 \(SpeedLog.secs(tp)) 秒")
             if waitUntilDone { try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000)) }
             return .result()
         }
@@ -132,9 +136,12 @@ struct NotifySpeakIntent: AppIntent {
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
             throw VoiceError.badOutput("isla 還沒有通知權限：打開 isla App 一次，按「允許」")
         }
+        let t0 = Date()
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         let r = try await Isla.shared.speak(clean, background: !active)
+        let tp = Date()
         let secs = try await NotifySound.post(r.samples, sr: r.sr, text: clean)
+        SpeedLog.add("通知念", start: t0, "\(r.timing)・發通知 \(SpeedLog.secs(tp)) 秒")
         // 等她講完才往下走，免得捷徑馬上又開始聽寫、把她的話蓋掉
         if waitUntilDone {
             try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000))
