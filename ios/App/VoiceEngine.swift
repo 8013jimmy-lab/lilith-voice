@@ -137,6 +137,7 @@ final class VoiceEngine {
         // 已經載入的長度裝得下就直接用（後面補零），不用為了短一點的長度重新載入模型（每次要好幾秒）
         // 但太大（超過兩倍）就不划算了：多跑的時間比載入還久，改載入剛好的長度
         let sec = fits.first(where: { $0 <= smallest * 2 && isLoaded(sec: $0) }) ?? smallest
+        Self.lastBucket = sec
         let T = sec * 100
         var pLen = x.count / Self.hop
 
@@ -295,6 +296,22 @@ final class VoiceEngine {
         }
         Self.aneOK = ok
         return lines
+    }
+
+    /// 上次換聲用的長度（秒）。下次一叫就先載入這個長度，大部分句子剛好用得上
+    static var lastBucket: Int {
+        get { let v = UserDefaults.standard.integer(forKey: "lastBucket"); return v > 0 ? v : 6 }
+        set { UserDefaults.standard.set(newValue, forKey: "lastBucket") }
+    }
+
+    /// 先把上次用的長度的三個模型載入記憶體（已經在就不做事），
+    /// 這樣等網站回話、等底聲的時候就順便載好，換聲時不用再等
+    func preload() throws {
+        let sec = config.buckets.contains(Self.lastBucket) ? Self.lastBucket : (config.buckets.first ?? 6)
+        guard !isLoaded(sec: sec) else { return }
+        var urls = [contentvecURL, voiceURL]
+        if let p = pitchURL { urls.insert(p, at: 0) }
+        for u in urls { _ = try model(u, function: "s\(sec)") }
     }
 
     private func useANE(_ base: String) -> Bool {

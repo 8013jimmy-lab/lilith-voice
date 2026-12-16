@@ -17,7 +17,21 @@ actor Isla {
     }
 
     /// 先把模型載入記憶體，第一句就不會等太久
-    func warmUp() throws { _ = try loadEngine() }
+    func warmUp() throws { try preload(background: false) }
+
+    /// 把上次用的長度的模型先載好。捷徑一開始就叫，跟等網站、等底聲同時進行
+    func preload(background: Bool) throws {
+        let e = try loadEngine()
+        e.background = background
+        let t = Date()
+        try e.preload()
+        print("[Isla] 先載入模型 \(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
+    }
+
+    /// 捷徑一開始呼叫：在旁邊先載模型，不擋住後面的事
+    nonisolated func preloadSoon(background: Bool) {
+        Task.detached(priority: .userInitiated) { try? await Isla.shared.preload(background: background) }
+    }
 
     /// 用神經引擎把每種長度都編譯一次（App 開著的時候按）
     func prepareANE(progress: @escaping @Sendable (ANEStep) -> Void) throws -> (seconds: Double, lines: [String], ok: Bool) {
@@ -34,13 +48,20 @@ actor Isla {
         let sr: Int
     }
 
-    func speak(_ text: String, background: Bool = false) async throws -> Result {
+    /// 底聲（網路或系統語音）跟載入模型同時進行，誰慢就等誰
+    nonisolated func speak(_ text: String, background: Bool = false) async throws -> Result {
         let t0 = Date()
+        async let baseTask = BaseVoice.speak(text)
+        try await preload(background: background)
+        let t1 = Date()
+        let base = try await baseTask
+        let t2 = Date()
+        return try await finish(base, background: background, t0: t0, t1: t1, t2: t2)
+    }
+
+    private func finish(_ base: [Float], background: Bool, t0: Date, t1: Date, t2: Date) throws -> Result {
         let e = try loadEngine()
         e.background = background
-        let t1 = Date()
-        let base = try await BaseVoice.speak(text)
-        let t2 = Date()
         let s = Settings.shared
         let wav = try e.convert(base, indexRate: s.indexRate, pitchShift: s.pitch)
         let t3 = Date()
