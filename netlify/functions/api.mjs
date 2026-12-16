@@ -595,6 +595,34 @@ function wantsMusic(t) {
   return /[放聽]/.test(t) && /(音樂|歌)/.test(t) && !/(下一首|上一首|歌單|喜歡|推薦|是什麼|叫什麼|哪一?首|誰唱|在聽|聽過|好聽|暫停|停)/.test(t);
 }
 
+// 他這學期的課表（每週固定，台北時間，到 2027-01-15）；每次聊天都帶著，不用靠捷徑
+const TIMETABLE = [
+  [1, "08:10", "10:00", "職場專業英文簡報"], [1, "10:10", "11:55", "聽語知覺訓練與應用"], [1, "12:50", "14:35", "醫療照顧倫理"],
+  [2, "10:10", "11:55", "聽覺損傷兒童與家庭"], [2, "12:50", "16:25", "初階臨床聽力學與實作"],
+  [3, "08:10", "10:00", "AI程式設計與物理互動小遊戲"], [3, "12:50", "14:35", "人文精神(二)"],
+  [4, "08:10", "10:00", "語音學"], [4, "14:00", "15:00", "小提琴課"],
+  [5, "09:10", "11:55", "聽語儀器原理與操作"], [5, "12:50", "15:30", "兒童語言發展學"],
+];
+const TIMETABLE_END = "2027-01-15";
+const NO_CLASS_DAYS = ["2026-12-25", "2027-01-01"]; // 學校行事曆的放假日
+const WD = ["日", "一", "二", "三", "四", "五", "六"];
+function timetableRule() {
+  const now = new Date();
+  const today = ymd(now);
+  if (today > TIMETABLE_END) return "";
+  const wd = new Date(today + "T12:00:00+08:00").getUTCDay();
+  const nowHm = hm(now);
+  const week = [1, 2, 3, 4, 5].map((d) => `週${WD[d]}：` + TIMETABLE.filter((c) => c[0] === d).map((c) => `${c[1]}–${c[2]} ${c[3]}`).join("；")).join("\n");
+  const off = NO_CLASS_DAYS.includes(today);
+  const todays = off ? [] : TIMETABLE.filter((c) => c[0] === wd);
+  const status = (c) => (nowHm >= c[2] ? "（已結束）" : nowHm >= c[1] ? "（正在上）" : "");
+  const todayText = off ? "今天放假，沒有課" : todays.length ? todays.map((c) => `${c[1]}–${c[2]} ${c[3]}${status(c)}`).join("；") : "今天沒有課";
+  const head = `今天 ${today}（週${WD[wd]}），現在 ${nowHm}。`;
+  return EN
+    ? `\n\n【His class timetable this semester (weekly, Taipei time, until ${TIMETABLE_END}; no classes on ${NO_CLASS_DAYS.join(" and ")})】\n${week}\n${head}Today: ${todayText}\nUse this when he asks about classes, today, tomorrow or this week, or when it matters (e.g. planning around class). Don't bring it up unprompted otherwise, and don't invent classes that aren't listed.`
+    : `\n\n【他這學期的課表（每週固定，台北時間，到 ${TIMETABLE_END}；${NO_CLASS_DAYS.join("、")} 放假沒課）】\n${week}\n${head}今天：${todayText}\n他問課、今天、明天或這週要做什麼，或安排事情會撞到課時參考；其他時候不用主動提，沒列出的課不要編。`;
+}
+
 async function chat(text, opts = {}) {
   const brief = !!opts.brief;
   let ctx = String(opts.ctx || "").trim().slice(0, 4000);
@@ -685,7 +713,7 @@ async function chat(text, opts = {}) {
       (heard ? `\n影片裡聽到的（自動轉文字，可能有錯）：${heard}` : "") +
       `\n他要換下一支或回上一支 Reels 時，用 swipe 工具。` +
       `\n他在玩寶可夢 GO、要你點地圖上的寶可夢時：看最後一張畫面，找出寶可夢（不是補給站、道館或他自己的角色），用 swipe 工具 command=tap，x、y 是那隻寶可夢中心在畫面裡的位置（0～1，左上角是 0,0）。有好幾隻就挑離角色最近的。看不到寶可夢就跟他說。進入抓捕畫面後他說丟球，就用 command=throw。`;
-  const system = persona + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + briefRule + screenRule;
+  const system = persona + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + timetableRule() + briefRule + screenRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
