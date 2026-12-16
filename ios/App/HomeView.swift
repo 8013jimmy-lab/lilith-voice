@@ -141,6 +141,7 @@ struct HomeView: View {
     @AppStorage("homePreviewHour") private var previewHour = 18.5
     @AppStorage("homePreviewWeather") private var previewWeather = "real"
     @State private var showSettings = false
+    @Environment(\.scenePhase) private var scenePhase
     private static let launch = Date()
 
     private func sceneDate(_ now: Date) -> Date {
@@ -185,6 +186,7 @@ struct HomeView: View {
                 .onChange(of: Int(now.timeIntervalSince1970)) { _, _ in
                     // 聊完安靜 8 秒，她慢慢飛回去
                     if venus.phase == .resting, !talk.active, let e = talk.endedAt, now.timeIntervalSince(e) > 8 { venus.goHome() }
+                    Ambience.shared.update(weather: weather, night: sky.wNight, t: t, talk: talk.phase)
                 }
             }
             .contentShape(Rectangle())
@@ -218,7 +220,13 @@ struct HomeView: View {
         .overlay(alignment: .bottom) { subtitles.padding(.bottom, 110) }
         .statusBarHidden()
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .onChange(of: talk.phase) { _, p in Ambience.shared.talkChanged(p) }
+        .onChange(of: scenePhase) { _, p in
+            if p == .active { Ambience.shared.start() } else { Ambience.shared.stop() }
+        }
+        .onDisappear { Ambience.shared.stop() }
         .onAppear {
+            Ambience.shared.start()
             weatherStore.start()
             Isla.shared.preloadSoon(background: false)
         }

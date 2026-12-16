@@ -1,0 +1,215 @@
+// 主畫面的背景聲音：跟著天空同一份天氣，下雨有雨聲、颳風有風聲、晚上有蟲鳴、打雷跟著閃電；
+// 另外可以放一首背景音樂（App 裡名叫 VesperBGM 的 m4a/mp3/wav/aac/caf 檔）。
+// 天氣的聲音都是程式即時產生的，不用聲音檔。Vesper 說話、聽你講話時會自動變小聲。
+import AVFoundation
+import Combine
+import SwiftUI
+
+@MainActor
+final class Ambience {
+    static let shared = Ambience()
+
+    private let engine = AVAudioEngine()
+    private let bgm = AVAudioPlayerNode()
+    private var state: AmbState?
+    private var bgmFile: AVAudioFile?
+    private var built = false, running = false, wanted = false
+    private var lastThunder = -1
+    private var last: (weather: WeatherNow, night: Double, t: Double)?
+
+    /// App 裡的背景音樂檔（拖進 Xcode、勾 Vesper App target，名字叫 VesperBGM）
+    static var bgmURL: URL? {
+        for ext in ["m4a", "mp3", "wav", "aac", "caf"] {
+            if let u = Bundle.main.url(forResource: "VesperBGM", withExtension: ext) { return u }
+        }
+        return nil
+    }
+
+    func start() {
+        wanted = true
+        build()
+        run()
+    }
+
+    func stop() {
+        wanted = false
+        if running { engine.pause() }
+        running = false
+    }
+
+    private func build() {
+        guard !built else { return }
+        built = true
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let hw = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        let rate = hw > 0 ? hw : 44100
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else { return }
+        let st = AmbState(sr: rate)
+        state = st
+        let src = Self.makeSource(st, fmt)
+        engine.attach(src)
+        engine.connect(src, to: engine.mainMixerNode, format: fmt)
+        engine.attach(bgm)
+        if let u = Self.bgmURL, let f = try? AVAudioFile(forReading: u) {
+            bgmFile = f
+            engine.connect(bgm, to: engine.mainMixerNode, format: f.processingFormat)
+        }
+        bgm.volume = 0
+        // 換聲音模式（她開始說話、聽你講）時系統會停掉引擎，這裡接回來
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.running = false
+                self?.run()
+            }
+        }
+    }
+
+    private func run() {
+        guard wanted, built, !running, state != nil else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        engine.prepare()
+        do { try engine.start() } catch { return }
+        running = true
+        if let f = bgmFile, !bgm.isPlaying {
+            bgm.stop()
+            for _ in 0..<200 { bgm.scheduleFile(f, at: nil) }   // 排 200 次＝一直重複
+            bgm.play()
+        }
+    }
+
+    /// 主畫面每秒叫一次；她說話或聽你講的時候也會叫
+    func update(weather w: WeatherNow, night: Double, t: Double, talk: Talk.Phase) {
+        last = (w, night, t)
+        guard let st = state else { return }
+        let d = UserDefaults.standard
+        let on = d.object(forKey: "ambOn") as? Bool ?? true
+        let vol = d.object(forKey: "ambVolume") as? Double ?? 0.6
+        let bOn = d.object(forKey: "bgmOn") as? Bool ?? true
+        let bVol = d.object(forKey: "bgmVolume") as? Double ?? 0.35
+        let duck: Double
+        switch talk {
+        case .idle: duck = 1
+        case .listening, .thinking: duck = 0.1      // 麥克風開著，盡量安靜
+        case .greeting, .speaking: duck = 0.3
+        }
+        st.rain = Float(w.rain)
+        st.wind = Float(max(0.08, w.windiness, w.rain * 0.3, w.thunder ? 0.4 : 0))
+        st.night = Float(night)
+        st.master = Float(on ? vol * duck : 0)
+        bgm.volume = Float(bOn ? bVol * duck : 0)
+        // 雷聲：跟畫面上的閃電同一組時間，閃完 1～4 秒才傳過來
+        if w.thunder {
+            let k = Int(t / 9)
+            if k != lastThunder, hash01(k, 51) > 0.35 {
+                let s = Double(k) * 9 + hash01(k, 52) * 6 + 1.2 + hash01(k, 53) * 2.5
+                if t >= s { lastThunder = k; st.thunderCount += 1 }
+            }
+        }
+    }
+
+    func talkChanged(_ phase: Talk.Phase) {
+        if let l = last { update(weather: l.weather, night: l.night, t: l.t, talk: phase) }
+    }
+
+    // 聲音執行緒會呼叫這個區塊，不能綁在主執行緒
+    nonisolated private static func makeSource(_ st: AmbState, _ fmt: AVAudioFormat) -> AVAudioSourceNode {
+        AVAudioSourceNode(format: fmt) { _, _, frames, list -> OSStatus in
+            let abl = UnsafeMutableAudioBufferListPointer(list)
+            guard let first = abl.first, let data = first.mData else { return noErr }
+            st.render(data.assumingMemoryBound(to: Float.self), Int(frames))
+            return noErr
+        }
+    }
+}
+
+/// 即時產生的天氣聲。目標音量由主執行緒寫，聲音執行緒慢慢滑過去。
+nonisolated final class AmbState: @unchecked Sendable {
+    var rain: Float = 0, wind: Float = 0, night: Float = 0, master: Float = 0
+    var thunderCount = 0
+
+    private let sr: Float
+    private var gRain: Float = 0, gWind: Float = 0, gNight: Float = 0, gMaster: Float = 0
+    private var seed: UInt32 = 0x9E3779B9
+    private var rainLP: Float = 0, rainLow: Float = 0
+    private var drop: Float = 0, dropPh: Float = 0, dropStep: Float = 0
+    private var windLP: Float = 0, windLP2: Float = 0, gustT: Double = 0
+    private var crT: Double = 0, crPh1: Float = 0, crPh2: Float = 0
+    private var thEnv: Float = 0, thLP: Float = 0, thLP2: Float = 0, thSeen = 0
+
+    init(sr: Double) { self.sr = Float(sr) }
+
+    @inline(__always) private func white() -> Float {
+        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5
+        return Float(seed) / Float(UInt32.max) * 2 - 1
+    }
+
+    func render(_ out: UnsafeMutablePointer<Float>, _ n: Int) {
+        let glide = 1 / (sr * 0.8)
+        let twoPi = Float.pi * 2
+        let dt = 1 / Double(sr)
+        let thDecay = powf(0.001, 1 / (sr * 5))           // 雷聲 5 秒散掉
+        if thunderCount != thSeen { thSeen = thunderCount; thEnv = 1 }
+        for i in 0..<n {
+            gRain += (rain - gRain) * glide
+            gWind += (wind - gWind) * glide
+            gNight += (night - gNight) * glide
+            gMaster += (master - gMaster) * glide * 4
+
+            // 雨：去掉低頻的沙沙聲，加上偶爾打在窗上的水滴
+            let w = white()
+            rainLP += (w - rainLP) * 0.45
+            rainLow += (rainLP - rainLow) * 0.03
+            var s = (rainLP - rainLow) * 0.32 * gRain
+            if (white() + 1) * 0.5 < 0.00022 * gRain {
+                drop = 0.6 + 0.4 * (white() + 1) * 0.5
+                dropStep = twoPi * (1800 + 1600 * (white() + 1) * 0.5) / sr
+            }
+            if drop > 0.0005 {
+                dropPh += dropStep
+                if dropPh > twoPi { dropPh -= twoPi }
+                s += sinf(dropPh) * drop * 0.06 * gRain
+                drop *= 0.9984
+            }
+
+            // 風：慢慢起伏的低沉呼呼聲
+            gustT += dt
+            let gust = Float(0.55 + 0.45 * sin(gustT * 0.7) * sin(gustT * 0.26 + 1))
+            let c = 0.003 + 0.018 * gust * gWind
+            windLP += (white() - windLP) * c
+            windLP2 += (windLP - windLP2) * c
+            s += windLP2 * 9 * gWind * (0.35 + 0.65 * gust)
+
+            // 晚上的蟲鳴（下雨就不叫）
+            if gNight > 0.01 {
+                crT += dt
+                let bugs = gNight * max(0, 1 - gRain * 1.5) * 0.022
+                let t1 = crT.truncatingRemainder(dividingBy: 0.9)
+                if t1 < 0.3 {
+                    let p = Float((t1 * 26).truncatingRemainder(dividingBy: 1))
+                    crPh1 += twoPi * 4800 / sr
+                    if crPh1 > twoPi { crPh1 -= twoPi }
+                    s += sinf(crPh1) * powf(sinf(Float.pi * p), 2) * bugs
+                }
+                let t2 = (crT * 1.13 + 0.4).truncatingRemainder(dividingBy: 1.3)
+                if t2 < 0.25 {
+                    let p = Float((t2 * 22).truncatingRemainder(dividingBy: 1))
+                    crPh2 += twoPi * 4250 / sr
+                    if crPh2 > twoPi { crPh2 -= twoPi }
+                    s += sinf(crPh2) * powf(sinf(Float.pi * p), 2) * bugs * 0.7
+                }
+            }
+
+            // 雷：一聲裂響後低低地轟隆
+            if thEnv > 0.0005 {
+                let tw = white()
+                thLP += (tw - thLP) * 0.006
+                thLP2 += (thLP - thLP2) * 0.02
+                let crack = tw * powf(thEnv, 14) * 0.35
+                s += (thLP2 * 70 * thEnv + crack)
+                thEnv *= thDecay
+            }
+
+            out[i] = tanhf(s * gMaster)
+        }
+    }
+}

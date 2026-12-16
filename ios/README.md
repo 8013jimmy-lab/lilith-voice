@@ -59,3 +59,4 @@ Netlify 環境變數加上 `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`（例如 `
 - Info 要有 `Privacy - Microphone Usage Description` 和 `Privacy - Speech Recognition Usage Description`。
 - 太陽、月亮、金星、星星用台中的真實位置在手機上算；天氣每 20 分鐘從 Open-Meteo 抓（免費、不用金鑰）。
 - 右上角齒輪是原本的設定頁，多了「主畫面」：窗戶朝向、預覽別的時間和天氣。
+- 背景聲音：`Ambience.swift`（要勾 Vesper App target）。雨、風、蟲鳴、雷聲都是程式即時產生，跟著天空同一份天氣。背景音樂：把檔案改名 `VesperBGM.m4a`（或 mp3）拖進 Xcode、勾 Vesper App，就會小聲重複播放。齒輪的「主畫面」可以開關和調音量；她說話、聽你講時會自動變小聲。
