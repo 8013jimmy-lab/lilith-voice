@@ -112,6 +112,8 @@ final class VoiceEngine {
     /// 16kHz 單聲道的聲音 → Isla 的聲音（取樣率 config.sr）
     func convert(_ audio16: [Float], indexRate: Float = 0.75, pitchShift: Double = 0) throws -> [Float] {
         usedModels.removeAll(); usedANE.removeAll(); stageRun.removeAll(); stageLoad.removeAll()
+        convertStart = Date()
+        defer { convertEnd = Date() }
         let maxLen = maxSeconds * Self.sr16
         guard audio16.count > maxLen else { return try convertOne(audio16, indexRate: indexRate, pitchShift: pitchShift) }
         // 太長就平均切段，各自換聲再接起來
@@ -133,7 +135,8 @@ final class VoiceEngine {
             throw VoiceError.badOutput("太長了（\(x.count / Self.sr16) 秒）")
         }
         // 已經載入的長度裝得下就直接用（後面補零），不用為了短一點的長度重新載入模型（每次要好幾秒）
-        let sec = fits.first(where: { isLoaded(sec: $0) }) ?? smallest
+        // 但太大（超過兩倍）就不划算了：多跑的時間比載入還久，改載入剛好的長度
+        let sec = fits.first(where: { $0 <= smallest * 2 && isLoaded(sec: $0) }) ?? smallest
         let T = sec * 100
         var pLen = x.count / Self.hop
 
@@ -177,9 +180,8 @@ final class VoiceEngine {
         var pitch = [Int32](repeating: 1, count: T)
         let c = Self.coarse(Array(f0[0..<pLen]))
         for i in 0..<pLen { pitch[i] = c[i] }
-        var rng = SystemRandomNumberGenerator()
-        let har = Self.harmonic(f0T, config, &rng)
-        let noise = (0..<(config.inter * T)).map { _ in Float(Self.gauss(&rng)) }
+        let har = Self.harmonic(f0T, config)
+        let noise = Self.gaussArray(config.inter * T)
 
         let voice = try model(voiceURL, function: "s\(sec)")
         t0 = Date()
@@ -233,14 +235,19 @@ final class VoiceEngine {
     private func stageName(_ url: URL) -> String {
         url == contentvecURL ? "聽內容" : (url == voiceURL ? "音色" : "音高")
     }
-    /// 例如「聽內容 1.2・音色 2.0（載入 0.8）・音高 0.4」
+    private var convertStart = Date()
+    private var convertEnd = Date()
+    /// 例如「聽內容 1.2・音色 2.0（載入 0.8）・音高 0.4・其他 0.3」，其他＝模型以外的整理計算
     var breakdown: String {
         let f = { (x: Double) in String(format: "%.1f", x) }
-        return ["聽內容", "音色", "音高"].compactMap { n -> String? in
+        var parts = ["聽內容", "音色", "音高"].compactMap { n -> String? in
             guard let r = stageRun[n] else { return nil }
             let l = stageLoad[n] ?? 0
             return l >= 0.05 ? "\(n) \(f(r))（載入 \(f(l))）" : "\(n) \(f(r))"
-        }.joined(separator: "・")
+        }
+        let used = stageRun.values.reduce(0, +) + stageLoad.values.reduce(0, +)
+        parts.append("其他 \(f(max(0, convertEnd.timeIntervalSince(convertStart) - used)))")
+        return parts.joined(separator: "・")
     }
 
     /// 上一次換聲用到的模型，和其中用神經引擎的（速度紀錄要標）
@@ -379,7 +386,7 @@ final class VoiceEngine {
     private func melSpec(_ x: [Float], frames: Int) -> [Float] {
         let n = Self.nFFT, half = n / 2, bins = Self.nBins
         var xp = [Float](repeating: 0, count: x.count + n)
-        for i in 0..<x.count { xp[half + i] = x[i] }
+        xp.replaceSubrange(half..<(half + x.count), with: x)
         for i in 1...half {
             xp[half - i] = x[min(i, x.count - 1)]
             xp[half + x.count - 1 + i] = x[max(0, x.count - 1 - i)]
@@ -399,11 +406,25 @@ final class VoiceEngine {
         cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, Int32(frames), Int32(bins), Int32(n),
                     1, framed, Int32(n), dftSin, Int32(bins), 0, &im, Int32(bins))
         var mag = [Float](repeating: 0, count: frames * bins)
-        for i in 0..<mag.count { mag[i] = sqrtf(re[i] * re[i] + im[i] * im[i]) }
+        var magN = Int32(mag.count)
+        re.withUnsafeBufferPointer { r in
+            im.withUnsafeBufferPointer { m in
+                mag.withUnsafeMutableBufferPointer { g in
+                    vDSP_vmma(r.baseAddress!, 1, r.baseAddress!, 1, m.baseAddress!, 1, m.baseAddress!, 1,
+                              g.baseAddress!, 1, vDSP_Length(g.count))
+                    vvsqrtf(g.baseAddress!, g.baseAddress!, &magN)
+                }
+            }
+        }
         var mel = [Float](repeating: 0, count: Self.nMels * frames)
         cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(Self.nMels), Int32(frames), Int32(bins),
                     1, melBasis, Int32(bins), mag, Int32(bins), 0, &mel, Int32(frames))
-        for i in 0..<mel.count { mel[i] = logf(max(mel[i], 1e-5)) }
+        var minMel: Float = 1e-5
+        var melN = Int32(mel.count)
+        mel.withUnsafeMutableBufferPointer { b in
+            vDSP_vthr(b.baseAddress!, 1, &minMel, b.baseAddress!, 1, vDSP_Length(b.count))
+            vvlogf(b.baseAddress!, b.baseAddress!, &melN)
+        }
         return mel
     }
 
@@ -412,9 +433,10 @@ final class VoiceEngine {
         var f0 = [Double](repeating: 0, count: frames)
         for t in 0..<frames {
             let row = t * c
-            var best = 0
-            var mx: Float = -1
-            for k in 0..<c where hidden[row + k] > mx { mx = hidden[row + k]; best = k }
+            var mx: Float = 0
+            var bi: vDSP_Length = 0
+            hidden.withUnsafeBufferPointer { vDSP_maxvi($0.baseAddress! + row, 1, &mx, &bi, vDSP_Length(c)) }
+            let best = Int(bi)
             if mx <= thred { continue }
             var num = 0.0, den = 0.0
             for k in max(0, best - 4)...min(c - 1, best + 4) {
@@ -488,33 +510,87 @@ final class VoiceEngine {
 
     // MARK: - NSF 正弦波音源（原本在模型裡）
 
-    static func harmonic(_ f0: [Double], _ cfg: VoiceConfig, _ rng: inout SystemRandomNumberGenerator) -> [Float] {
+    /// 音高 → 給音色模型的諧波（整段一次用向量運算算，比一個一個樣本算快很多）
+    static func harmonic(_ f0: [Double], _ cfg: VoiceConfig) -> [Float] {
         let sr = Double(cfg.sr), upp = cfg.upp
-        var out = [Float](repeating: 0, count: f0.count * upp)
+        let total = f0.count * upp
+        guard total > 0 else { return [] }
+        var phase = [Float](repeating: 0, count: total)
+        var sineAmp = [Float](repeating: 0, count: total)
+        var noiseAmp = [Float](repeating: 0, count: total)
         var cum = 0.0
-        for t in 0..<f0.count {
-            let inc = f0[t] / sr
-            if t > 0 {
-                let prev = f0[t - 1] / sr
-                let rem = fmod(prev * Double(upp) + 0.5, 1.0) - 0.5
-                cum = fmod(cum + rem, 1.0)
+        phase.withUnsafeMutableBufferPointer { ph in
+            sineAmp.withUnsafeMutableBufferPointer { sa in
+                noiseAmp.withUnsafeMutableBufferPointer { na in
+                    for t in 0..<f0.count {
+                        let inc = f0[t] / sr
+                        if t > 0 {
+                            let prev = f0[t - 1] / sr
+                            let rem = fmod(prev * Double(upp) + 0.5, 1.0) - 0.5
+                            cum = fmod(cum + rem, 1.0)
+                        }
+                        // 這一格的相位：inc*(k+1) + cum，k = 0..upp-1
+                        var start = Float(inc + cum), step = Float(inc)
+                        vDSP_vramp(&start, &step, ph.baseAddress! + t * upp, 1, vDSP_Length(upp))
+                        let voiced = f0[t] > 0
+                        var s = Float(voiced ? cfg.sine_amp : 0)
+                        var n = Float(voiced ? cfg.noise_std : cfg.sine_amp / 3)
+                        vDSP_vfill(&s, sa.baseAddress! + t * upp, 1, vDSP_Length(upp))
+                        vDSP_vfill(&n, na.baseAddress! + t * upp, 1, vDSP_Length(upp))
+                    }
+                }
             }
-            let voiced = f0[t] > 0
-            let amp = voiced ? cfg.noise_std : cfg.sine_amp / 3
-            for k in 0..<upp {
-                let phase = inc * Double(k + 1) + cum
-                let sine = voiced ? sin(2 * Double.pi * phase) * cfg.sine_amp : 0
-                let wave = sine + amp * gauss(&rng)
-                out[t * upp + k] = Float(tanh(cfg.har_w * wave + cfg.har_b))
+        }
+        let gauss = gaussArray(total)
+        var out = [Float](repeating: 0, count: total)
+        let len = vDSP_Length(total)
+        var cnt = Int32(total)
+        var twoPi = Float(2 * Double.pi)
+        var w = Float(cfg.har_w), b = Float(cfg.har_b)
+        phase.withUnsafeMutableBufferPointer { ph in
+            out.withUnsafeMutableBufferPointer { o in
+                let p = ph.baseAddress!, op = o.baseAddress!
+                vDSP_vsmul(p, 1, &twoPi, p, 1, len)
+                vvsinf(op, p, &cnt)                                   // sin(2π·相位)
+                vDSP_vmul(op, 1, sineAmp, 1, op, 1, len)              // × 正弦大小
+                vDSP_vmul(gauss, 1, noiseAmp, 1, p, 1, len)           // 雜訊 × 雜訊大小
+                vDSP_vadd(op, 1, p, 1, op, 1, len)
+                vDSP_vsmsa(op, 1, &w, &b, op, 1, len)                 // × har_w + har_b
+                vvtanhf(op, op, &cnt)
             }
         }
         return out
     }
 
-    static func gauss(_ rng: inout SystemRandomNumberGenerator) -> Double {
-        let u1 = Double.random(in: Double.ulpOfOne..<1, using: &rng)
-        let u2 = Double.random(in: 0..<1, using: &rng)
-        return sqrt(-2 * log(u1)) * cos(2 * Double.pi * u2)
+    /// 一次產生 n 個標準常態亂數（Box-Muller，向量化）
+    static func gaussArray(_ n: Int) -> [Float] {
+        guard n > 0 else { return [] }
+        let m = (n + 1) / 2
+        var bits = [UInt32](repeating: 0, count: 2 * m)
+        bits.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+        var u = [Float](repeating: 0, count: 2 * m)
+        var out = [Float](repeating: 0, count: 2 * m)
+        var scale = Float(1.0 / 4294967296.0), offset = Float(0.5 / 4294967296.0)
+        var minusTwo: Float = -2, twoPi = Float(2 * Double.pi)
+        var cnt = Int32(m)
+        let len = vDSP_Length(m)
+        vDSP_vfltu32(bits, 1, &u, 1, vDSP_Length(2 * m))
+        u.withUnsafeMutableBufferPointer { ub in
+            out.withUnsafeMutableBufferPointer { ob in
+                let u1 = ub.baseAddress!, u2 = u1 + m
+                let r = ob.baseAddress!, z2 = r + m
+                vDSP_vsmsa(u1, 1, &scale, &offset, u1, 1, vDSP_Length(2 * m))  // 變成 (0, 1)
+                vvlogf(r, u1, &cnt)
+                vDSP_vsmul(r, 1, &minusTwo, r, 1, len)
+                vvsqrtf(r, r, &cnt)                                  // r = √(-2 ln u1)
+                vDSP_vsmul(u2, 1, &twoPi, u2, 1, len)
+                vvsinf(z2, u2, &cnt)
+                vDSP_vmul(z2, 1, r, 1, z2, 1, len)                   // r·sin
+                vvcosf(u1, u2, &cnt)
+                vDSP_vmul(r, 1, u1, 1, r, 1, len)                    // r·cos
+            }
+        }
+        return Array(out.prefix(n))
     }
 
     // MARK: - index（加強像她的程度）
@@ -531,30 +607,50 @@ final class VoiceEngine {
                 }
             }
         }
-        var out = feats
-        let k = 8
-        for i in 0..<f {
-            var an: Float = 0
-            feats.withUnsafeBufferPointer { vDSP_svesq($0.baseAddress! + i * d, 1, &an, vDSP_Length(d)) }
-            var best: [(Float, Int)] = []
-            best.reserveCapacity(k + 1)
-            for j in 0..<indexN {
-                let dist = max(an - 2 * dots[i * indexN + j] + indexNorms[j], 1e-12)
-                if best.count < k || dist < best[best.count - 1].0 {
-                    let pos = best.firstIndex { $0.0 > dist } ?? best.count
-                    best.insert((dist, j), at: pos)
-                    if best.count > k { best.removeLast() }
+        var out = [Float](repeating: 0, count: feats.count)
+        let k = min(8, indexN)
+        let n = vDSP_Length(indexN), dl = vDSP_Length(d)
+        var row = [Float](repeating: 0, count: indexN)
+        var near = [Float](repeating: 0, count: d)
+        var minusTwo: Float = -2
+        var lo: Float = 1e-12, hi = Float.greatestFiniteMagnitude
+        var keep = rate, mix = 1 - rate
+        feats.withUnsafeBufferPointer { fb in
+        dots.withUnsafeBufferPointer { db in
+        index.withUnsafeBufferPointer { ib in
+        indexNorms.withUnsafeBufferPointer { nb in
+        row.withUnsafeMutableBufferPointer { rb in
+        near.withUnsafeMutableBufferPointer { eb in
+        out.withUnsafeMutableBufferPointer { ob in
+            let r = rb.baseAddress!, e = eb.baseAddress!
+            for i in 0..<f {
+                let fi = fb.baseAddress! + i * d
+                var an: Float = 0
+                vDSP_svesq(fi, 1, &an, dl)
+                // 距離² = |a|² - 2 a·b + |b|²
+                vDSP_vsma(db.baseAddress! + i * indexN, 1, &minusTwo, nb.baseAddress!, 1, r, 1, n)
+                vDSP_vsadd(r, 1, &an, r, 1, n)
+                vDSP_vclip(r, 1, &lo, &hi, r, 1, n)
+                // 找最近的 k 個：每次取最小的，再把它設成無限大
+                var idx = [Int](), wts = [Float]()
+                for _ in 0..<k {
+                    var mv: Float = 0
+                    var mi: vDSP_Length = 0
+                    vDSP_minvi(r, 1, &mv, &mi, n)
+                    idx.append(Int(mi))
+                    wts.append(1 / (mv * mv))
+                    r[Int(mi)] = .infinity
                 }
+                let ws = wts.reduce(0, +)
+                vDSP_vclr(e, 1, dl)
+                for t in 0..<k {
+                    var wt = wts[t] / ws
+                    vDSP_vsma(ib.baseAddress! + idx[t] * d, 1, &wt, e, 1, e, 1, dl)
+                }
+                // 輸出 = rate × 最近的 + (1 - rate) × 原本的
+                vDSP_vsmsma(e, 1, &keep, fi, 1, &mix, ob.baseAddress! + i * d, 1, dl)
             }
-            var w = best.map { 1 / ($0.0 * $0.0) }
-            let ws = w.reduce(0, +)
-            for t in w.indices { w[t] /= ws }
-            for c in 0..<d {
-                var near: Float = 0
-                for t in 0..<best.count { near += index[best[t].1 * d + c] * w[t] }
-                out[i * d + c] = rate * near + (1 - rate) * feats[i * d + c]
-            }
-        }
+        }}}}}}}
         return out
     }
 
