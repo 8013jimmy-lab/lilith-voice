@@ -77,16 +77,32 @@ class HidMouse(
     fun next() = enqueue("next") {
         fromCenter {
             val g = prefs.gesture("next")
-            if (g != null) replay(g) else drag(up = true, prefs.dragDistance, prefs.step)
+            if (g != null) replay(g) else drag(up = true, capDrag(up = true, prefs.dragDistance), prefs.step)
         }
     }
 
-    /** 往下滑（Reels 上一支）：有錄動作就重播錄的；沒有就按住往下拖 */
+    /**
+     * 往下滑：在中心點點一下（他要的：點一次暫停、再點一次播放）。
+     * 以前是往下拖，但游標被擠到螢幕下緣後拖不動，變成點一下，他覺得這樣更好用，就固定成點一下。
+     */
     fun prev() = enqueue("prev") {
-        fromCenter {
-            val g = prefs.gesture("prev")
-            if (g != null) replay(g) else drag(up = false, prefs.dragDistance, prefs.step)
-        }
+        fromCenter { click(); sleep(150) }
+    }
+
+    /**
+     * 滑動不能碰到螢幕邊緣：碰到邊緣游標會卡住，倒著送回中心點時就會多走，中心點越來越偏。
+     * iPhone 快速移動會加速（實際走得比算的遠），所以只用到中心點到邊緣的一半。
+     */
+    private fun edgeRoom(): FloatArray {
+        val (fx, fy) = prefs.homeFraction()
+        return floatArrayOf(fx * EDGE_USE, (1f - fx) * EDGE_USE, fy * EDGE_USE, (1f - fy) * EDGE_USE) // 左、右、上、下
+    }
+
+    /** 內建拖曳的距離（滑鼠單位）裁到不會碰到上／下緣 */
+    private fun capDrag(up: Boolean, dist: Int): Int {
+        val room = edgeRoom()
+        val maxUnits = ((if (up) room[2] else room[3]) * prefs.screenH).toInt()
+        return dist.coerceIn(1, maxOf(1, maxUnits))
     }
 
     /** 寶可夢：從中心點（寶貝球）按住快速往上甩 */
@@ -255,16 +271,29 @@ class HidMouse(
         val g = recorded.trimmed()
         val start = g.points.first()
         val gain = prefs.gestureScalePct.coerceIn(10, 500) / 100f
-        val sx = prefs.screenW * gain
-        val sy = prefs.screenH * gain
+        // 太長的滑動會撞到螢幕邊緣：路線和時間一起縮短（速度不變），讓游標不碰邊
+        var left = 0f; var right = 0f; var upExt = 0f; var downExt = 0f
+        for (p in g.points) {
+            left = maxOf(left, (start.x - p.x) * gain); right = maxOf(right, (p.x - start.x) * gain)
+            upExt = maxOf(upExt, (start.y - p.y) * gain); downExt = maxOf(downExt, (p.y - start.y) * gain)
+        }
+        val room = edgeRoom()
+        var k = 1f
+        for ((ext, r) in listOf(left to room[0], right to room[1], upExt to room[2], downExt to room[3]))
+            if (ext > r && ext > 0f) k = min(k, r / ext)
+        k = k.coerceAtLeast(0.2f)
+        if (k < 1f) log("滑動太長會撞到邊，縮成 ${(k * 100).roundToInt()}%")
+        val sx = prefs.screenW * gain * k
+        val sy = prefs.screenH * gain * k
         report(1, 0, 0) // 按下後馬上開始動，不停頓
         val t0 = System.currentTimeMillis()
-        val end = g.durationMs
+        val gEnd = g.durationMs
+        val end = (gEnd * k).toLong()
         var sentX = 0
         var sentY = 0
         while (true) {
             val now = System.currentTimeMillis() - t0
-            val (x, y) = g.at(min(now, end))
+            val (x, y) = g.at(min((now / k).toLong(), gEnd))
             val dx = (((x - start.x) * sx).roundToInt() - sentX).coerceIn(-127, 127)
             val dy = (((y - start.y) * sy).roundToInt() - sentY).coerceIn(-127, 127)
             if (dx != 0 || dy != 0) {
@@ -426,6 +455,8 @@ class HidMouse(
     }
 
     companion object {
+        /** 滑動最多用到中心點到螢幕邊緣的多少（留空間給 iPhone 的加速） */
+        const val EDGE_USE = 0.5f
         private const val REPORT_ID = 1
 
         /** 三鍵滑鼠＋X／Y＋滾輪，每次 4 個位元組：按鍵、dx、dy、滾輪 */

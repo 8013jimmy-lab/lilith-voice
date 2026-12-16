@@ -124,7 +124,7 @@ class MainActivity : Activity() {
         col.addView(header("試試看（打開 IG Reels 或 Threads 再按）"))
         col.addView(row(
             button("⬆︎ 往上滑") { withMouse { it.next() } },
-            button("⬇︎ 往下滑") { withMouse { it.prev() } },
+            button("⬇︎ 往下滑（點一下）") { withMouse { it.prev() } },
         ))
 
         // 其他設定都收在這裡，平常不用動
