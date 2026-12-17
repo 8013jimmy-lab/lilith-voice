@@ -29,8 +29,8 @@ actor Isla {
     }
 
     /// 捷徑一開始呼叫：在旁邊先載模型，不擋住後面的事
-    nonisolated func preloadSoon(background: Bool) {
-        Task.detached(priority: .userInitiated) { try? await Isla.shared.preload(background: background) }
+    nonisolated func preloadSoon(background: Bool, priority: TaskPriority = .userInitiated) {
+        Task.detached(priority: priority) { try? await Isla.shared.preload(background: background) }
     }
 
     /// 用神經引擎把每種長度都編譯一次（App 開著的時候按）

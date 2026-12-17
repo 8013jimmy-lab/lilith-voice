@@ -19,6 +19,8 @@ final class Ambience: ObservableObject {
     private var state: AmbState?
     private var bgmFile: AVAudioFile?
     private var built = false, running = false, wanted = false
+    /// 引擎開不起來時，下次再試的時間（不要每秒都在主執行緒上重試，會卡畫面）
+    private var retryAt = Date.distantPast
     private var lastThunder = -1
     private var last: (weather: WeatherNow, night: Double, t: Double)?
 
@@ -109,7 +111,14 @@ final class Ambience: ObservableObject {
         if running && engine.isRunning { return }
         do { try AVAudioSession.sharedInstance().setActive(true) } catch { lastError = "啟用聲音：\(error.localizedDescription)" }
         engine.prepare()
-        do { try engine.start() } catch { lastError = "引擎：\(error.localizedDescription)"; running = false; return }
+        do { try engine.start() } catch {
+            lastError = "引擎：\(error.localizedDescription)"
+            running = false
+            retryAt = Date().addingTimeInterval(5)
+            print("[Vesper] 背景聲音開不起來，5 秒後再試：\(error.localizedDescription)")
+            return
+        }
+        retryAt = .distantPast
         lastError = ""
         running = true
         if let f = bgmFile {
@@ -124,7 +133,7 @@ final class Ambience: ObservableObject {
     /// 主畫面每秒叫一次；她說話或聽你講的時候也會叫
     func update(weather w: WeatherNow, night: Double, t: Double, talk: Talk.Phase) {
         last = (w, night, t)
-        if wanted && !(running && engine.isRunning) { running = false; run() }
+        if wanted && !(running && engine.isRunning) && Date() >= retryAt { running = false; run() }
         defer { refreshStatus() }
         guard let st = state else { return }
         let testing = (testUntil ?? .distantPast) > Date()

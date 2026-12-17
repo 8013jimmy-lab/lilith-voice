@@ -165,6 +165,8 @@ struct HomeView: View {
     @State private var place: Toy?
     @State private var show3D = false
     @State private var openAnchor = UnitPoint.center
+    /// 第一個畫面出來、聲音也開了之後才是 true（之前前後台切換先不管聲音）
+    @State private var launched = false
     private let desk = DeskScene.shared
     @Environment(\.scenePhase) private var scenePhase
     private static let launch = Date()
@@ -326,13 +328,21 @@ struct HomeView: View {
         .sheet(isPresented: $showSettings) { SettingsView() }
         .onChange(of: talk.phase) { _, p in Ambience.shared.talkChanged(p) }
         .onChange(of: scenePhase) { _, p in
+            guard launched else { return }
             if p == .active { Ambience.shared.start() } else { Ambience.shared.stop() }
         }
         .onDisappear { Ambience.shared.stop() }
-        .onAppear {
-            Ambience.shared.start()
-            weatherStore.start()
-            Isla.shared.preloadSoon(background: false)
+        .onAppear { weatherStore.start() }
+        .task {
+            // 先讓畫面出來，再開聲音、載聲音模型。
+            // 剛從 Xcode 裝好第一次開時，音訊系統和 Core ML 都比較慢，一開就做會卡住、畫面變黑
+            print("[Vesper] 主畫面出來了")
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            launched = true
+            if scenePhase == .active { Ambience.shared.start() }
+            print("[Vesper] 背景聲音啟動：\(Ambience.shared.status.replacingOccurrences(of: "\n", with: "｜"))")
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            Isla.shared.preloadSoon(background: false, priority: .utility)
         }
     }
 
