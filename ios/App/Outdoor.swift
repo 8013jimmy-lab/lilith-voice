@@ -580,6 +580,7 @@ struct OutdoorView: View {
 
 // MARK: - 場景裡的東西
 
+@MainActor
 enum OutdoorPaint {
     /// 對齊像素格子的小方塊
     static func px(_ p: CGPoint, _ s: CGFloat, map: SceneMap) -> CGRect {

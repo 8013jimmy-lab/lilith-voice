@@ -5,6 +5,7 @@ import SpriteKit
 import SwiftUI
 import UIKit
 
+@MainActor
 final class DeskScene: SKScene {
     static let shared: DeskScene = {
         let s = DeskScene(size: CGSize(width: 390, height: 844))
