@@ -317,6 +317,9 @@ struct HomeView: View {
                     .contentShape(Rectangle())
             }
             .padding(.trailing, 6)
+            // 3D 桌子上這個位置是「重置」，齒輪先藏起來
+            .opacity(show3D ? 0 : 1)
+            .allowsHitTesting(!show3D)
         }
         .overlay(alignment: .bottom) { TalkSubtitles(talk: talk).padding(.bottom, 110) }
         .statusBarHidden()
