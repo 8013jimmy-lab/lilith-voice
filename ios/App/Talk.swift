@@ -40,7 +40,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// 不管是什麼原因又走到念的地方（例如 App 從背景回來）
     private var spoken: [String: Date] = [:]
 
-    private let greetings = ["Mm, I'm here.", "I'm right here.", "You called me?", "Hm? I'm here.", "Here I am."]
+    private let greetings = ["Mm, I'm here.", "I'm right here.", "You called me?", "Here I am."]
 
     /// 放開手指時呼叫
     func begin() {
