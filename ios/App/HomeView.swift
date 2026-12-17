@@ -176,7 +176,7 @@ struct HomeView: View {
     }
 
     private var away: Bool { place != nil || show3D }
-    /// 看不到主畫面（去戶外、3D 桌子、App 不在前景）：天空、桌上模型都停下來不畫
+    /// 看不到主畫面（去戶外、3D 桌子、App 不在前景）：天空停下來不畫
     private var frozen: Bool { away || scenePhase != .active }
 
     var body: some View {
@@ -220,8 +220,8 @@ struct HomeView: View {
                         ScenePaint.clouds(ctx, map: map, sky: sky, t: t)
                         ScenePaint.lightning(ctx, map: map, sky: sky, t: t, wholeScreen: false)
                     }
-                    layer("VesperCity", sky, flat: true)
-                    layer("VesperTrees", sky, flat: false)
+                    layer("VesperCity", sky)
+                    layer("VesperTrees", sky)
                         .distortionEffect(ShaderLibrary.vesperSway(.float(t), .float(0.4 + weather.windiness * 2.4)), maxSampleOffset: CGSize(width: 4, height: 1))
                     Canvas { ctx, _ in ScenePaint.weatherFront(ctx, map: map, sky: sky, t: t) }
                     roomLayer(sky)
@@ -230,8 +230,7 @@ struct HomeView: View {
                         ScenePaint.clock(ctx, map: map, date: now, temp: weatherStore.now.temp, t: t)
                     }
                     // 桌上的小模型（SpriteKit 物理）；手勢在下面統一處理
-                    // 模型都停著、沒人拿的時候每秒只畫 15 格（看起來一樣），拿起來、甩出去回到 60 格
-                    SpriteView(scene: desk, isPaused: frozen, preferredFramesPerSecond: desk.calm ? 15 : 60, options: [.allowsTransparency])
+                    SpriteView(scene: desk, isPaused: away, options: [.allowsTransparency])
                         .allowsHitTesting(false)
                         .opacity(show3D ? 0 : 1)
                     Canvas { ctx, _ in
@@ -368,31 +367,24 @@ struct HomeView: View {
         return i
     }
 
-    /// 圖層的亮度、透明度只取到 0.01：天色變很慢，這樣大部分的格子數值都一樣，
-    /// 疊好的圖層可以直接沿用，不用每格重疊三張全螢幕大圖（看不出差別）
-    private func q(_ x: Double) -> Double { (x * 100).rounded() / 100 }
-
-    @ViewBuilder private func layer(_ base: String, _ sky: SkyState, flat: Bool) -> some View {
+    @ViewBuilder private func layer(_ base: String, _ sky: SkyState) -> some View {
         // 冬天樹和城市淡一點，夏天飽和一點
-        let v = ZStack {
+        ZStack {
             art(base + "Day").resizable().scaledToFill().opacity(1)
-            art(base + "Dusk").resizable().scaledToFill().opacity(q(sky.wDusk + sky.wNight))
-            art(base + "Night").resizable().scaledToFill().opacity(q(sky.wNight))
+            art(base + "Dusk").resizable().scaledToFill().opacity(sky.wDusk + sky.wNight)
+            art(base + "Night").resizable().scaledToFill().opacity(sky.wNight)
         }
-        .saturation(1 + 0.08 * q(sky.season))
-        .brightness(q(-0.1 * sky.weather.rain - 0.05 * max(0, sky.weather.cloud - 0.6)))
-        // 樹會被風吹得變形，邊緣要取到畫面外的圖，不能先壓成一張
-        if flat { v.drawingGroup() } else { v }
+        .saturation(1 + 0.08 * sky.season)
+        .brightness(-0.1 * sky.weather.rain - 0.05 * max(0, sky.weather.cloud - 0.6))
     }
 
     @ViewBuilder private func roomLayer(_ sky: SkyState) -> some View {
         ZStack {
             art("VesperRoomDay").resizable().scaledToFill()
-            art("VesperRoomDusk").resizable().scaledToFill().opacity(q(sky.wDusk + sky.wNight))
-            art("VesperRoomNight").resizable().scaledToFill().opacity(q(sky.wNight))
+            art("VesperRoomDusk").resizable().scaledToFill().opacity(sky.wDusk + sky.wNight)
+            art("VesperRoomNight").resizable().scaledToFill().opacity(sky.wNight)
         }
-        .brightness(q(-0.08 * sky.weather.rain * sky.wDay))
-        .drawingGroup()
+        .brightness(-0.08 * sky.weather.rain * sky.wDay)
     }
 }
 
