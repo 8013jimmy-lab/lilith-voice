@@ -203,13 +203,42 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
             fmt = engine.inputNode.outputFormat(forBus: 0)
         }
         guard Self.usable(engine.inputNode, fmt) else { note = "麥克風還沒準備好，再按一次天空試試"; return nil }
-        stopListening()
-        self.engine = engine
-        let input = engine.inputNode
-        Self.tap(input, fmt, req)
-        tapped = true
-        engine.prepare()
-        do { try engine.start() } catch { stopListening(); note = "麥克風打不開：\(error.localizedDescription)"; return nil }
+        // 開麥克風：失敗的話整個重來，最多試 3 次
+        // （第 2 次換新引擎；第 3 次連音訊模式一起重設，耳機待命開著時由它重設）
+        var started = false
+        for attempt in 0..<3 {
+            if Task.isCancelled { stopListening(); return nil }
+            if attempt > 0 {
+                stopListening()
+                if attempt == 2 && Wake.shared.wanted { Wake.shared.resetForTalk() }
+                try? Self.talkSession()
+                try? await Task.sleep(nanoseconds: attempt == 1 ? 300_000_000 : 600_000_000)
+                engine = AVAudioEngine()
+                fmt = engine.inputNode.outputFormat(forBus: 0)
+                guard Self.usable(engine.inputNode, fmt) else { continue }
+            } else {
+                stopListening()
+            }
+            self.engine = engine
+            // 同一個麥克風只能裝一個 tap：先拿掉再裝
+            engine.inputNode.removeTap(onBus: 0)
+            Self.tap(engine.inputNode, fmt, req)
+            tapped = true
+            engine.prepare()
+            do {
+                try engine.start()
+                started = true
+                break
+            } catch {
+                print("[Talk] 麥克風第 \(attempt + 1) 次打不開：\((error as NSError).code) \(error.localizedDescription)")
+                if attempt == 2 { note = "麥克風打不開：\(error.localizedDescription)" }
+            }
+        }
+        guard started else {
+            stopListening()
+            if note.isEmpty { note = "麥克風還沒準備好，再按一次天空試試" }
+            return nil
+        }
 
         let start = Date()
         lBest = ""; lLast = Date(); lFinal = false

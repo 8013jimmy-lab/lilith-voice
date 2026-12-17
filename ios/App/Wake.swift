@@ -90,13 +90,28 @@ final class Wake: ObservableObject {
 
     private func check() {
         guard wanted, !interrupted else { return }
-        if engine?.isRunning != true { startEngine(listen: !paused && nameOn) }
+        if paused || Talk.shared.active {
+            // 對話中麥克風是對話的：不能改音訊模式、不能換引擎，不然對話的麥克風會打不開。
+            // 無聲的引擎被換路線停掉的話，只把同一個引擎原地開回來（不動音訊模式）
+            if let e = engine, !e.isRunning { try? e.start() }
+            return
+        }
+        if engine?.isRunning != true { startEngine(listen: nameOn) }
     }
 
     // MARK: 對話時讓出麥克風
 
     /// 對話開始：停掉聽名字，只留無聲的聲音讓 App 繼續醒著；對話用耳機的麥克風
     func pause() {
+        guard wanted else { return }
+        // 已經是對話模式（例如連續兩次對話）就不要再重設一次
+        if paused, engine?.isRunning == true, !tapped { return }
+        paused = true
+        startEngine(listen: false, talking: true)
+    }
+
+    /// 對話的麥克風開不起來時叫：重新設好對話用的音訊模式、重開無聲引擎（只在對話自己沒在用麥克風時叫）
+    func resetForTalk() {
         guard wanted else { return }
         paused = true
         startEngine(listen: false, talking: true)
@@ -108,7 +123,7 @@ final class Wake: ObservableObject {
         quietUntil = Date().addingTimeInterval(1.5)
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 400_000_000)
-            guard !Talk.shared.active, self.paused else { return }
+            guard !Talk.shared.active, self.paused, self.wanted else { return }
             self.paused = false
             if !self.interrupted { self.startEngine(listen: self.nameOn) }
         }
