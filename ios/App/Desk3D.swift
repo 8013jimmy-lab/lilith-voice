@@ -1,5 +1,6 @@
 // 點主畫面的桌面 → 拉近成 3D 的桌子：三個小模型用同一張圖在程式裡長成方塊（體素）模型，
 // SceneKit 真實物理：拖著走、甩出去會滑會轉、彼此會撞（永遠站著，不會掉出桌子）；點一下模型就進去那個場景；右上角「重置」擺回原位。
+// 模型會動：篝火冒火焰和火星、火光會閃；釣魚桶偶爾跳出一條魚；菜園長著遊戲裡種的菜，會搖、可以收的會跳。
 import SceneKit
 import SwiftUI
 import UIKit
@@ -92,6 +93,20 @@ final class Desk3DController: NSObject {
     private var reach: [Toy: Float] = [:]
     private var link: CADisplayLink?
 
+    // 小動作：篝火的火和光、釣魚桶裡跳出來的魚、菜園的菜
+    private var night: Double = 0
+    private let born = CACurrentMediaTime()
+    private var fireLight: SCNLight?
+    private var fireBase: CGFloat = 400
+    private var fishHolder = SCNNode()
+    private var splash = SCNNode()
+    private var fishModels: [Int: SCNNode] = [:]
+    private var nextJump = CACurrentMediaTime() + 4
+    private var splashAt: CFTimeInterval = .infinity
+    private var plants: [SCNNode] = []
+    private var plantKey: [Int] = []
+    private var nextGarden: CFTimeInterval = 0
+
     // 拖著的
     private var held: Toy?
     private var touch: CGPoint = .zero
@@ -162,6 +177,7 @@ final class Desk3DController: NSObject {
     private func build() {
         let sky = SkyState(date: Date(), weather: WeatherStore.shared.now)
         let night = sky.wNight
+        self.night = night
         scene.physicsWorld.gravity = SCNVector3(0, -60, 0)
         scene.physicsWorld.speed = 1
 
@@ -286,6 +302,10 @@ final class Desk3DController: NSObject {
             scene.rootNode.addChildNode(node)
             toys[toy] = node
         }
+        // 物理形狀已經做好了，之後加在模型上的東西不會改變它的大小
+        addFire()
+        addFish()
+        refreshGarden(force: true)
     }
 
     /// 像素風的桌面木紋：一條條左右走的木紋，每 16 列一條木板縫
@@ -375,6 +395,217 @@ final class Desk3DController: NSObject {
         }
     }
 
+    // MARK: 小動作
+
+    /// 一格白色的小方塊，給火花、水花用（像素風）
+    private static let pixel: UIImage = {
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4), format: fmt).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+    }()
+
+    private static func keyframes(_ values: [Any], _ times: [NSNumber]) -> SCNParticlePropertyController {
+        let a = CAKeyframeAnimation()
+        a.values = values
+        a.keyTimes = times
+        return SCNParticlePropertyController(animation: a)
+    }
+
+    /// 篝火：木頭上冒出一顆顆像素火焰和火星，旁邊一盞會閃的暖光；柴越多火越大
+    private func addFire() {
+        guard let camp = toys[.camp] else { return }
+        let fuel = CGFloat(ToyStore.shared.fuel)
+        let spot = SCNNode()
+        spot.position = SCNVector3(0, 3.4, 0)
+        camp.addChildNode(spot)
+
+        let flame = SCNParticleSystem()
+        flame.particleImage = Self.pixel
+        flame.birthRate = 18 + 30 * fuel
+        flame.particleLifeSpan = 0.65
+        flame.particleLifeSpanVariation = 0.25
+        flame.emitterShape = SCNBox(width: 1.8, height: 0.2, length: 1.4, chamferRadius: 0)
+        flame.birthLocation = .volume
+        flame.emittingDirection = SCNVector3(0, 1, 0)
+        flame.spreadingAngle = 12
+        flame.particleVelocity = 2.6 + 1.2 * fuel
+        flame.particleVelocityVariation = 1
+        flame.particleSize = 0.34
+        flame.particleSizeVariation = 0.08
+        flame.isLightingEnabled = false
+        flame.isLocal = true
+        flame.blendMode = .alpha
+        flame.sortingMode = .none
+        flame.propertyControllers = [
+            .color: Self.keyframes([UIColor(red: 1, green: 0.95, blue: 0.62, alpha: 1), UIColor(red: 1, green: 0.63, blue: 0.19, alpha: 1),
+                                    UIColor(red: 0.88, green: 0.25, blue: 0.1, alpha: 0.9), UIColor(red: 0.48, green: 0.1, blue: 0.06, alpha: 0)],
+                                   [0, 0.3, 0.65, 1]),
+            .size: Self.keyframes([0.36, 0.26, 0.1], [0, 0.5, 1]),
+        ]
+        spot.addParticleSystem(flame)
+
+        let sparks = SCNParticleSystem()
+        sparks.particleImage = Self.pixel
+        sparks.birthRate = 2 + 4 * fuel
+        sparks.particleLifeSpan = 1.6
+        sparks.particleLifeSpanVariation = 0.5
+        sparks.emitterShape = SCNBox(width: 1.4, height: 0.2, length: 1, chamferRadius: 0)
+        sparks.birthLocation = .volume
+        sparks.emittingDirection = SCNVector3(0, 1, 0)
+        sparks.spreadingAngle = 25
+        sparks.particleVelocity = 4
+        sparks.particleVelocityVariation = 1.5
+        sparks.particleSize = 0.1
+        sparks.isLightingEnabled = false
+        sparks.isLocal = true
+        sparks.blendMode = .alpha
+        sparks.propertyControllers = [
+            .color: Self.keyframes([UIColor(red: 1, green: 0.8, blue: 0.35, alpha: 1), UIColor(red: 1, green: 0.5, blue: 0.2, alpha: 0)], [0, 1]),
+        ]
+        spot.addParticleSystem(sparks)
+
+        // 火光：白天淡淡的，晚上照亮旁邊的桌面
+        let glow = SCNNode()
+        glow.position = SCNVector3(0, 1.5, 0)
+        let light = SCNLight()
+        light.type = .omni
+        light.color = UIColor(red: 1, green: 0.62, blue: 0.3, alpha: 1)
+        light.attenuationStartDistance = 0
+        light.attenuationEndDistance = 16
+        light.attenuationFalloffExponent = 1.5
+        glow.light = light
+        spot.addChildNode(glow)
+        fireLight = light
+        fireBase = CGFloat((250 + 950 * night) * (0.6 + 0.4 * ToyStore.shared.fuel))
+    }
+
+    /// 釣魚：桶子上面，偶爾有魚跳出來翻一圈再掉回去
+    private func addFish() {
+        guard let rod = toys[.fishing] else { return }
+        // 桶口在模型右邊、大約 3.8 高
+        fishHolder.position = SCNVector3(2.2, 3.2, 0)
+        rod.addChildNode(fishHolder)
+        splash.position = SCNVector3(2.2, 3.9, 0)
+        rod.addChildNode(splash)
+    }
+
+    private func fishModel(_ i: Int) -> SCNNode? {
+        if let n = fishModels[i] { return n }
+        guard let img = ToyArt.fish(i) else { return nil }
+        let n = Voxel.model(img, height: 1.1, columns: 12, depth: 2)
+        n.castsShadow = false
+        // 繞魚身中間翻
+        n.pivot = SCNMatrix4MakeTranslation(0, 0.55, 0)
+        n.isHidden = true
+        fishHolder.addChildNode(n)
+        fishModels[i] = n
+        return n
+    }
+
+    private func jumpFish() {
+        // 抓過的魚裡挑一隻；還沒抓過就是小溪哥、鰕虎、吳郭魚
+        let caught = ToyStore.shared.s.fishCount.indices.filter { ToyStore.shared.s.fishCount[$0] > 0 }
+        let i = caught.randomElement() ?? [8, 10, 6].randomElement() ?? 8
+        guard let fish = fishModel(i), fish.action(forKey: "jump") == nil else { return }
+        let dir: CGFloat = Bool.random() ? 1 : -1
+        fish.position = SCNVector3(0, 0, 0)
+        fish.eulerAngles = SCNVector3(0, 0, 0)
+        let up = SCNAction.moveBy(x: -0.3 * dir, y: 3.4, z: 0, duration: 0.42)
+        up.timingMode = .easeOut
+        let down = SCNAction.moveBy(x: -0.3 * dir, y: -3.4, z: 0, duration: 0.4)
+        down.timingMode = .easeIn
+        let flip = SCNAction.rotateBy(x: 0, y: 0, z: .pi * 2 * dir, duration: 0.82)
+        fish.runAction(.sequence([.unhide(), .group([.sequence([up, down]), flip]), .hide()]), forKey: "jump")
+        splashAt = CACurrentMediaTime() + 0.82
+    }
+
+    private func makeSplash() {
+        splash.removeAllParticleSystems()
+        let s = SCNParticleSystem()
+        s.particleImage = Self.pixel
+        s.loops = false
+        s.birthRate = 90
+        s.emissionDuration = 0.08
+        s.particleLifeSpan = 0.5
+        s.emitterShape = SCNBox(width: 0.8, height: 0.1, length: 0.8, chamferRadius: 0)
+        s.emittingDirection = SCNVector3(0, 1, 0)
+        s.spreadingAngle = 40
+        s.particleVelocity = 3
+        s.particleVelocityVariation = 1
+        s.acceleration = SCNVector3(0, -18, 0)
+        s.particleSize = 0.12
+        s.particleColor = UIColor(red: 0.65, green: 0.85, blue: 1, alpha: 0.9)
+        s.isLightingEnabled = false
+        s.isLocal = true
+        splash.addParticleSystem(s)
+    }
+
+    /// 菜園：遊戲裡種的菜長在模型上（跟菜園場景同一份存檔），會輕輕搖；可以收的會跳一下
+    private func refreshGarden(force: Bool = false) {
+        guard let box = toys[.garden] else { return }
+        let st = ToyStore.shared
+        let key = st.s.plots.indices.map { i in st.s.plots[i].crop * 10 + max(0, st.stage(i)) }
+        guard force || key != plantKey else { return }
+        plantKey = key
+        plants.forEach { $0.removeFromParentNode() }
+        plants = []
+        let wind = Float(WeatherStore.shared.now.windiness)
+        // 模型 12 寬、6 高、前面在 z = 2.4；後排 0～2、前排 3～5
+        let xs: [Float] = [-2.4, 0, 2.4, -2.9, 0, 2.9]
+        let ys: [Float] = [3.9, 3.9, 3.9, 3.0, 3.0, 3.0]
+        let sizes: [Float] = [2, 2, 2, 2.3, 2.3, 2.3]
+        for i in st.s.plots.indices where i < 6 {
+            let stage = st.stage(i)
+            guard stage >= 0, let img = ToyArt.veggie(st.s.plots[i].crop, stage: stage) else { continue }
+            let n = Voxel.model(img, height: sizes[i], columns: 14, depth: 2)
+            n.castsShadow = false
+            n.position = SCNVector3(xs[i], ys[i], 2.4 + (i >= 3 ? 0.35 : 0.15))
+            box.addChildNode(n)
+            plants.append(n)
+            if stage >= 1 {
+                let a = CGFloat(0.04 + 0.07 * wind)
+                let d = Double.random(in: 1.5...2.2)
+                let swing = SCNAction.sequence([.rotateTo(x: 0, y: 0, z: a, duration: d, usesShortestUnitArc: true),
+                                                .rotateTo(x: 0, y: 0, z: -a, duration: d, usesShortestUnitArc: true)])
+                swing.timingMode = .easeInEaseOut
+                n.runAction(.repeatForever(swing), forKey: "sway")
+            }
+            if stage == 3 {
+                let hop = SCNAction.sequence([.wait(duration: Double.random(in: 2.5...5)),
+                                              .moveBy(x: 0, y: 0.35, z: 0, duration: 0.14),
+                                              .moveBy(x: 0, y: -0.35, z: 0, duration: 0.16)])
+                n.runAction(.repeatForever(hop), forKey: "hop")
+            }
+        }
+    }
+
+    private func animate(_ now: CFTimeInterval) {
+        let t = now - born
+        // 火光一直輕輕閃
+        if let l = fireLight {
+            let f = 0.8 + 0.12 * sin(t * 9.1) * sin(t * 5.3) + 0.08 * sin(t * 23)
+            l.intensity = fireBase * CGFloat(f)
+        }
+        // 魚：每 8～16 秒跳一次（拿著的時候不跳）
+        if now > nextJump {
+            nextJump = now + Double.random(in: 8...16)
+            if held != .fishing { jumpFish() }
+        }
+        if now > splashAt {
+            splashAt = .infinity
+            makeSplash()
+        }
+        // 菜園：半分鐘長一次，有變就換新的菜
+        if now > nextGarden {
+            nextGarden = now + 30
+            ToyStore.shared.growGarden(raining: WeatherStore.shared.now.rain > 0.1)
+            refreshGarden()
+        }
+    }
+
     // MARK: 手勢
 
     @objc private func pan(_ g: UIPanGestureRecognizer) {
@@ -409,6 +640,7 @@ final class Desk3DController: NSObject {
 
     @objc private func tick(_ l: CADisplayLink) {
         keepOnDesk()
+        animate(CACurrentMediaTime())
         guard let t = held, let n = toys[t], let b = n.physicsBody else { return }
         let pos = n.presentation.position
         guard let target = planePoint(touch, y: lift, margin: reach[t] ?? 4) else { return }
