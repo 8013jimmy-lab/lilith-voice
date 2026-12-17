@@ -1,5 +1,6 @@
 // 主畫面的對話：叫來金星、放開手指 → 她先說一句 → 開麥克風聽你講 → 問網站 → 用她的聲音回 → 再聽一下
 // 需要：Info.plist 的 NSMicrophoneUsageDescription、NSSpeechRecognitionUsageDescription
+// 鬧鐘、提醒、行事曆在 PhoneActions.swift，Info 另外要三個權限說明（見那個檔案最上面）
 import Combine
 import AVFoundation
 import Speech
@@ -78,7 +79,12 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
             Isla.shared.preloadSoon(background: false)
             do {
                 let json = try await ScreenWatch.ask(text)
-                let reply = (json["text"] as? String) ?? ""
+                var reply = (json["text"] as? String) ?? ""
+                // 鬧鐘、提醒、行事曆先真的做，做不成就改口，不能嘴上說好
+                if let r = await PhoneActions.run(json, reply: reply) {
+                    note = r.note
+                    if let s = r.say { reply = s }
+                }
                 said = reply
                 if !reply.isEmpty { await say(reply, cacheable: false) }
                 await act(json)
