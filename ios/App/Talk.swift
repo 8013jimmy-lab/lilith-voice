@@ -50,6 +50,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.stop()
         finishPlay()
         if phase != .idle { phase = .idle; level = 0; endedAt = Date() }
+        Wake.shared.talkDone()
     }
 
     private func run(_ id: UUID) async {
@@ -60,9 +61,13 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 endedAt = Date()
                 session = nil
                 sessionID = nil
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+                // 耳機待命開著的話交還給它（它會設好自己的音訊模式），不然回到只播放
+                if Wake.shared.wanted { Wake.shared.talkDone() }
+                else { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers]) }
             }
         }
+        // 耳機待命：先把麥克風讓出來
+        Wake.shared.pause()
         Isla.shared.preloadSoon(background: false)
         let line = greetings.randomElement()!
         phase = .greeting

@@ -82,7 +82,10 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
     func play(_ url: URL) throws {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            // 耳機待命開著時，音訊模式是它的（還在聽名字、接耳機按鍵），不要換掉
+            if !Wake.shared.wanted {
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            }
             try session.setActive(true)
         } catch {
             // 背景時有些情況不准壓低別人的聲音，改成跟其他聲音混在一起播
@@ -103,7 +106,9 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
             self.player = nil
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            if !Wake.shared.wanted {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
         }
     }
 }

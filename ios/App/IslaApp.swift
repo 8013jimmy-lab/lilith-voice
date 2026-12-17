@@ -25,6 +25,9 @@ struct SettingsView: View {
     @AppStorage("homePreviewHour") private var homePreviewHour = 18.5
     @AppStorage("homePreviewWeather") private var homePreviewWeather = "real"
     @ObservedObject private var ambience = Ambience.shared
+    @ObservedObject private var wake = Wake.shared
+    @AppStorage("wakePress") private var wakePress = false
+    @AppStorage("wakeName") private var wakeName = false
     @AppStorage("ambOn") private var ambOn = true
     @AppStorage("ambVolume") private var ambVolume = 0.6
     @AppStorage("bgmOn") private var bgmOn = true
@@ -86,6 +89,20 @@ struct SettingsView: View {
                         .onAppear { ambience.refreshStatus() }
                 } header: { Text("主畫面") } footer: {
                     Text("窗戶朝向決定太陽、月亮、金星從窗戶哪邊出現。預覽只是讓你看不同時間和天氣的樣子，關掉就回到現在的台中。")
+                }
+                Section {
+                    Toggle("按一下耳機叫她", isOn: $wakePress)
+                        .onChange(of: wakePress) { _, _ in Wake.shared.apply() }
+                    Toggle("喊「Vesper」叫她", isOn: $wakeName)
+                        .onChange(of: wakeName) { _, on in
+                            Task {
+                                if on, !(await Wake.shared.askPermissions()) { wakeName = false }
+                                Wake.shared.apply()
+                            }
+                        }
+                    Text("狀態：" + wake.status).font(.caption).foregroundStyle(.secondary)
+                } header: { Text("耳機叫她（鎖定螢幕也可以）") } footer: {
+                    Text("按一下耳機：像暫停音樂那樣按一下，她就開始聽；對話中再按一下就結束。開著的時候 Vesper 會變成「正在播放」的 App，所以別的 App 的音樂會停，按耳機也不會再控制別的 App。\n喊名字：安靜一下之後喊「Vesper」。麥克風會一直開著（橘點），藍牙耳機的音質會變差一點，也比較耗電。\n被電話或別的 App 的音樂打斷後，打開 Vesper 一次就會接回來。")
                 }
                 Section("試聽") {
                     TextField("要她說的話", text: $text, axis: .vertical)

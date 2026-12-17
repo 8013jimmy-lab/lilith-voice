@@ -329,7 +329,7 @@ struct HomeView: View {
         .onChange(of: talk.phase) { _, p in Ambience.shared.talkChanged(p) }
         .onChange(of: scenePhase) { _, p in
             guard launched else { return }
-            if p == .active { Ambience.shared.start() } else { Ambience.shared.stop() }
+            if p == .active { Ambience.shared.start(); Wake.shared.foreground() } else { Ambience.shared.stop() }
         }
         .onDisappear { Ambience.shared.stop() }
         .onAppear { weatherStore.start() }
@@ -340,6 +340,8 @@ struct HomeView: View {
             try? await Task.sleep(nanoseconds: 700_000_000)
             launched = true
             if scenePhase == .active { Ambience.shared.start() }
+            // 耳機叫她（按一下、喊名字）：設定有開才會動
+            Wake.shared.apply()
             print("[Vesper] 背景聲音啟動：\(Ambience.shared.status.replacingOccurrences(of: "\n", with: "｜"))")
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             Isla.shared.preloadSoon(background: false, priority: .utility)
