@@ -308,6 +308,7 @@ struct OutdoorView: View {
     @AppStorage("homePreviewHour") private var previewHour = 18.5
     @AppStorage("homePreviewWeather") private var previewWeather = "real"
     @State private var mode = 0        // 0 還沒、1 金星、2 場景
+    @Environment(\.scenePhase) private var scenePhase
     private static let launch = Date()
 
     init(toy: Toy, close: @escaping () -> Void) {
@@ -330,7 +331,7 @@ struct OutdoorView: View {
     var body: some View {
         GeometryReader { geo in
             let map = makeMap(geo.size)
-            TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: scenePhase != .active)) { tl in
                 let now = tl.date
                 let weather = WeatherNow.preview(previewWeather, real: weatherStore.now)
                 let sky = SkyState(date: sceneDate(now), weather: weather)

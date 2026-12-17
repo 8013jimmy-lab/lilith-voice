@@ -32,6 +32,9 @@ final class DeskScene: SKScene {
     private(set) var lifted = false
     private var lastTime: TimeInterval = 0
     private var restSince: TimeInterval = 0
+    private var stillSince: TimeInterval = 0
+    /// 都停著、沒人拿：主畫面就少畫幾格省電
+    private(set) var calm = false
 
     override func didMove(to view: SKView) {
         view.allowsTransparency = true
@@ -133,6 +136,7 @@ final class DeskScene: SKScene {
 
     func grab(_ toy: Toy, at screen: CGPoint) {
         release(velocity: .zero, throwIt: false)
+        calm = false
         held = toy
         finger = toScene(screen)
         fingerStart = finger
@@ -203,8 +207,9 @@ final class DeskScene: SKScene {
             guard let v = node.physicsBody?.velocity else { return true }
             return hypot(v.dx, v.dy) < 3
         }
-        if !still || held != nil { restSince = currentTime }
+        if !still || held != nil { restSince = currentTime; stillSince = currentTime }
         else if restSince > 0, currentTime - restSince > 2 { restSince = 0; savePositions() }
+        calm = held == nil && still && currentTime - stillSince > 0.5
     }
 
     private func savePositions() {

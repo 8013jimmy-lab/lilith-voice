@@ -21,6 +21,8 @@ final class Ambience: ObservableObject {
     private var built = false, running = false, wanted = false
     /// 引擎開不起來時，下次再試的時間（不要每秒都在主執行緒上重試，會卡畫面）
     private var retryAt = Date.distantPast
+    /// 天氣聲和音樂都是 0：引擎先停著省電，有聲音再開
+    private var idle = false
     private var lastThunder = -1
     private var last: (weather: WeatherNow, night: Double, t: Double)?
 
@@ -56,7 +58,7 @@ final class Ambience: ObservableObject {
     func refreshStatus() {
         let s = AVAudioSession.sharedInstance()
         var parts: [String] = []
-        parts.append(running && engine.isRunning ? "引擎播放中" : (built ? "引擎沒在跑" : "引擎還沒建立"))
+        parts.append(running && engine.isRunning ? "引擎播放中" : (idle ? "沒有聲音，引擎先停著省電" : (built ? "引擎沒在跑" : "引擎還沒建立")))
         if !lastError.isEmpty { parts.append("錯誤：" + lastError) }
         if Self.bgmURL == nil { parts.append("找不到 VesperBGM") }
         else if bgmFile == nil { parts.append("VesperBGM 讀不出來") }
@@ -107,7 +109,7 @@ final class Ambience: ObservableObject {
 
     private func run() {
         defer { refreshStatus() }
-        guard wanted, built, state != nil else { return }
+        guard wanted, built, state != nil, !idle else { return }
         if running && engine.isRunning { return }
         do { try AVAudioSession.sharedInstance().setActive(true) } catch { lastError = "啟用聲音：\(error.localizedDescription)" }
         engine.prepare()
@@ -134,15 +136,23 @@ final class Ambience: ObservableObject {
     /// 主畫面每秒叫一次；她說話或聽你講的時候也會叫
     func update(weather w: WeatherNow, night: Double, t: Double, talk: Talk.Phase) {
         last = (w, night, t)
-        if wanted && !(running && engine.isRunning) && Date() >= retryAt { running = false; run() }
         defer { refreshStatus() }
-        guard let st = state else { return }
         let testing = (testUntil ?? .distantPast) > Date()
         let d = UserDefaults.standard
         let on = d.object(forKey: "ambOn") as? Bool ?? true
         let vol = d.object(forKey: "ambVolume") as? Double ?? 0.6
         let bOn = d.object(forKey: "bgmOn") as? Bool ?? true
         let bVol = d.object(forKey: "bgmVolume") as? Double ?? 0.35
+        // 天氣聲、音樂都關掉（或音量 0）：引擎停著，不用一直算聲音
+        let silent = !testing && !(on && vol > 0) && !(bOn && bVol > 0 && bgmFile != nil)
+        if silent {
+            if running { engine.pause(); running = false; print("[Vesper] 背景聲音都是 0，引擎先停著") }
+            idle = true
+        } else {
+            idle = false
+            if wanted && !(running && engine.isRunning) && Date() >= retryAt { running = false; run() }
+        }
+        guard let st = state else { return }
         let duck: Double
         switch talk {
         case .idle: duck = 1
@@ -217,6 +227,12 @@ nonisolated final class AmbState: @unchecked Sendable {
         let dt = 1 / Double(sr)
         let thDecay = powf(0.001, 1 / (sr * 5))           // 雷聲 5 秒散掉
         if thunderCount != thSeen { thSeen = thunderCount; thEnv = 1 }
+        // 總音量是 0 而且已經滑到 0：整段直接是無聲，不用一個一個算（只開音樂、天氣聲關掉時）
+        if master == 0 && gMaster < 0.00001 {
+            gMaster = 0
+            out.update(repeating: 0, count: n)
+            return
+        }
         for i in 0..<n {
             gRain += (rain - gRain) * glide
             gWind += (wind - gWind) * glide
@@ -225,12 +241,15 @@ nonisolated final class AmbState: @unchecked Sendable {
             gFire += (fire - gFire) * glide
             gWater += (water - gWater) * glide
 
-            // 雨：去掉低頻的沙沙聲，加上偶爾打在窗上的水滴
-            let w = white()
-            rainLP += (w - rainLP) * 0.45
-            rainLow += (rainLP - rainLow) * 0.03
-            var s = (rainLP - rainLow) * 0.32 * gRain
-            if (white() + 1) * 0.5 < 0.00022 * gRain {
+            // 雨：去掉低頻的沙沙聲，加上偶爾打在窗上的水滴（沒下雨就不算）
+            var s: Float = 0
+            if gRain > 0.0002 || rain > 0 {
+                let w = white()
+                rainLP += (w - rainLP) * 0.45
+                rainLow += (rainLP - rainLow) * 0.03
+                s = (rainLP - rainLow) * 0.32 * gRain
+            }
+            if gRain > 0.0002, (white() + 1) * 0.5 < 0.00022 * gRain {
                 drop = 0.6 + 0.4 * (white() + 1) * 0.5
                 dropStep = twoPi * (1800 + 1600 * (white() + 1) * 0.5) / sr
             }

@@ -4,6 +4,7 @@
 // 需要：Xcode → Signing & Capabilities → Background Modes 勾「Audio, AirPlay, and Picture in Picture」
 //       Info 的「Privacy - Microphone Usage Description」「Privacy - Speech Recognition Usage Description」（主畫面對話本來就要）
 // 原理：開著的時候一直播一段無聲的聲音，App 鎖定後才不會被暫停，按耳機也才會傳給 Vesper（她會變成「正在播放」的 App）。
+import Accelerate
 import AVFoundation
 import Combine
 import MediaPlayer
@@ -317,9 +318,8 @@ nonisolated final class WakeEar: @unchecked Sendable {
     func feed(_ buf: AVAudioPCMBuffer) {
         guard let ch = buf.floatChannelData?[0], buf.frameLength > 0, buf.format.sampleRate > 0 else { return }
         let n = Int(buf.frameLength)
-        var sum: Float = 0
-        for i in 0..<n { sum += ch[i] * ch[i] }
-        let rms = (sum / Float(n)).squareRoot()
+        var rms: Float = 0
+        vDSP_rmsqv(ch, 1, &rms, vDSP_Length(n))
         let dt = Double(n) / buf.format.sampleRate
 
         lock.lock(); defer { lock.unlock() }
