@@ -96,8 +96,9 @@ private final class OnceBox: @unchecked Sendable {
     }
 }
 
-/// 捷徑動作：把他說的話連同螢幕畫面送給 Vesper，她看完回話（預設用通知音效念出來）
-struct WatchAskIntent: AppIntent {
+/// 捷徑動作：把他說的話連同螢幕畫面送給 Vesper，她看完回話（先直接播她的聲音，播不出來才用一則通知念）。
+/// 回傳她的話，捷徑接「顯示結果」就是字幕對話框。
+struct WatchAskIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Vesper 看著回答"
     static let description = IntentDescription("把你說的話和螢幕廣播最近的畫面一起給 Vesper，她看完回你。沒有在廣播時就跟平常一樣聊天。")
     static let openAppWhenRun: Bool = false
@@ -111,6 +112,9 @@ struct WatchAskIntent: AppIntent {
     @Parameter(title: "念出來", default: true)
     var speak: Bool
 
+    @Parameter(title: "等她講完", default: true)
+    var waitUntilDone: Bool
+
     @Parameter(title: "回傳完整 JSON", default: false)
     var fullJSON: Bool
 
@@ -122,6 +126,7 @@ struct WatchAskIntent: AppIntent {
         Summary("讓 Vesper 看著畫面回答 \(\.$text)") {
             \.$ctx
             \.$speak
+            \.$waitUntilDone
             \.$fullJSON
             \.$autoSwipe
         }
@@ -149,9 +154,9 @@ struct WatchAskIntent: AppIntent {
             let active = await MainActor.run { UIApplication.shared.applicationState == .active }
             let r = try await Isla.shared.speak(reply, background: !active)
             let tp = Date()
-            let secs = try await NotifySound.post(r.samples, sr: r.sr, text: reply)
-            SpeedLog.add("看著回答・念", start: ts, "\(r.timing)・發通知 \(SpeedLog.secs(tp)) 秒")
-            try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000))
+            let (secs, how) = try await VoiceOut.say(r, text: reply)
+            SpeedLog.add("看著回答・念", start: ts, "\(r.timing)・\(how) \(SpeedLog.secs(tp)) 秒")
+            if waitUntilDone { try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000)) }
         }
         if fullJSON {
             // 給捷徑分支用：action（例如 swipe）、command、links…都在裡面

@@ -58,7 +58,7 @@ struct SpeakAndPlayIntent: AudioPlaybackIntent {
             SpeedLog.add("念出來", start: t0, "\(r.timing)・開始播 \(SpeedLog.secs(tp)) 秒")
         } catch {
             // 背景搶不到聲音（例如 YouTube Music 正在播）→ 改用通知音效念（這時通知是有聲音的）
-            print("[Isla] 直接播放失敗：\(error)，改用通知音效")
+            print("[Isla] 直接播放失敗：\(error)，改用一則通知的音效")
             let secs = try await NotifySound.post(r.samples, sr: r.sr, text: clean)
             SpeedLog.add("念出來（改用通知）", start: t0, "\(r.timing)・發通知 \(SpeedLog.secs(tp)) 秒")
             if waitUntilDone { try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000)) }
@@ -113,12 +113,12 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
     }
 }
 
-/// 用「通知音效」念出來：iOS 不准 App 從背景開始播音樂，但准它發通知，通知的音效就是她的聲音。
-/// 發完通知馬上往下走，捷徑接著「顯示結果」，字幕跟聲音就會同時出現。
-/// 限制：靜音模式時沒聲音、音量跟著鈴聲音量、每個通知最多 30 秒（超過會自動切成好幾段接著播）。
-struct NotifySpeakIntent: AppIntent {
+/// 「Vesper 通知念」：先直接播她的聲音；背景播不出來（例如別的 App 占著聲音）才改用「一則」通知的音效念。
+/// 不再一句一則跳通知當字幕：字幕請在捷徑裡接「顯示結果」，用這個動作回傳的文字（就是 Siri 那個對話框）。
+/// 限制：改用通知念的時候，靜音模式沒聲音、音量跟著鈴聲音量。
+struct NotifySpeakIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Vesper 通知念"
-    static let description = IntentDescription("用 Vesper 的聲音念出文字（透過通知音效播放），不等播完就繼續下一個動作。")
+    static let description = IntentDescription("用 Vesper 的聲音念出文字（先直接播，播不出來才用通知音效），回傳這段文字給「顯示結果」當字幕。")
     static let openAppWhenRun: Bool = false
 
     @Parameter(title: "文字")
@@ -128,30 +128,44 @@ struct NotifySpeakIntent: AppIntent {
     var waitUntilDone: Bool
 
     static var parameterSummary: some ParameterSummary {
-        Summary("用通知音效讓 Vesper 念 \(\.$text)") {
+        Summary("讓 Vesper 念 \(\.$text)") {
             \.$waitUntilDone
         }
     }
 
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw VoiceError.badOutput("捷徑給的文字是空的（「文字」欄選錯變數了嗎？）") }
-        let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
-            throw VoiceError.badOutput("isla 還沒有通知權限：打開 isla App 一次，按「允許」")
-        }
         let t0 = Date()
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         let r = try await Isla.shared.speak(clean, background: !active)
         let tp = Date()
-        let secs = try await NotifySound.post(r.samples, sr: r.sr, text: clean)
-        SpeedLog.add("通知念", start: t0, "\(r.timing)・發通知 \(SpeedLog.secs(tp)) 秒")
+        let (secs, how) = try await VoiceOut.say(r, text: clean)
+        SpeedLog.add("通知念", start: t0, "\(r.timing)・\(how) \(SpeedLog.secs(tp)) 秒")
         // 等她講完才往下走，免得捷徑馬上又開始聽寫、把她的話蓋掉
         if waitUntilDone {
             try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000))
         }
-        return .result()
+        return .result(value: clean)
+    }
+}
+
+/// 捷徑念她的話：先直接播；播不出來才用一則通知的音效念
+enum VoiceOut {
+    /// 回傳她講多久（秒）和用什麼方式念的
+    static func say(_ r: Isla.Result, text: String) async throws -> (Double, String) {
+        do {
+            try await IslaPlayer.shared.play(r.url)
+            return (r.seconds, "直接播")
+        } catch {
+            print("[Isla] 直接播放失敗：\(error)，改用通知音效")
+            let st = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            guard st == .authorized || st == .provisional else {
+                throw VoiceError.badOutput("播不出聲音，isla 也還沒有通知權限：打開 isla App 一次，按「允許」")
+            }
+            let secs = try await NotifySound.post(r.samples, sr: r.sr, text: text)
+            return (secs, "改用通知")
+        }
     }
 }
 
@@ -166,8 +180,8 @@ enum NotifySound {
         return dir
     }
 
-    /// 一句一句當字幕：第一則通知帶整段聲音（會震一次），之後每句是「無聲」橫幅，
-    /// 在她念到那句的時間點跳出來，不會再震。
+    /// 她的聲音當通知音效：一則通知念一段，內容是她整段話（超過 28 秒才切成好幾則接著播）。
+    /// 不再一句一則跳字幕，免得專注模式擋著、解鎖時整串跳出來。
     @discardableResult
     static func post(_ samples: [Float], sr: Int, text: String) async throws -> Double {
         let dir = try soundsDir()
@@ -178,51 +192,30 @@ enum NotifySound {
             if Date().timeIntervalSince(d) > 600 { try? FileManager.default.removeItem(at: f) }
         }
         let center = UNUserNotificationCenter.current()
-        // 上一輪的字幕收掉（只收字幕，她傳的訊息留著）
+        // 上一次念的收掉（她傳的訊息留著）
         let oldSubs = await center.deliveredNotifications().filter { $0.request.content.threadIdentifier == "isla-voice" }
         center.removeDeliveredNotifications(withIdentifiers: oldSubs.map { $0.request.identifier })
 
         let total = Double(samples.count) / Double(sr)
-        let (start, span) = speechSpan(samples, sr: sr)
-        // iOS 的橫幅換太快會排隊、越來越慢，所以每條字幕至少停 minGap 秒
-        let count = max(1, Int(span / minGap))
-        let lines = sentences(text, count: count)
-        let times = lineTimes(lines, start: start, span: span)
-
-        // 聲音：超過 28 秒才切段
         let parts = split(samples, sr: sr)
-        var soundAt: [(Double, String)] = []
-        var off = 0.0
         let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        // 記下每則「本來該跳出來」和「整段念完」的時間：晚到的（例如專注模式擋著、解鎖才送）就知道是舊的
+        let now = Date().timeIntervalSince1970
+        var off = 0.0
         for (i, part) in parts.enumerated() {
             let name = "isla-\(stamp)-\(i).wav"
             try AudioIO.writeWav(part, sr: sr, to: dir.appendingPathComponent(name))
-            soundAt.append((off, name))
-            off += Double(part.count) / Double(sr)
-        }
-
-        // 合併成時間軸：每個時間點一則通知，字幕是當下那句；有聲音段就掛上去
-        var events: [(t: Double, sound: String?)] = times.map { (t: $0, sound: String?.none) }
-        for (t, name) in soundAt {
-            if let k = events.firstIndex(where: { abs($0.t - t) < 0.6 }) { events[k].sound = name }
-            else { events.append((t: t, sound: Optional(name))) }
-        }
-        events.sort { $0.t < $1.t }
-
-        // 記下每則「本來該跳出來」和「整段念完」的時間：晚到的（例如專注模式擋著、解鎖才送）就知道是舊的
-        let now = Date().timeIntervalSince1970
-        for (n, ev) in events.enumerated() {
-            let idx = times.lastIndex(where: { $0 <= ev.t + 0.05 }) ?? 0
             let content = UNMutableNotificationContent()
             content.title = "Vesper"
-            content.body = lines[idx]
-            if let s = ev.sound { content.sound = UNNotificationSound(named: UNNotificationSoundName(s)) }
+            content.body = i == 0 ? text : "（接著念）"
+            content.sound = UNNotificationSound(named: UNNotificationSoundName(name))
             content.threadIdentifier = "isla-voice"
-            content.userInfo = ["at": now + ev.t, "end": now + total]
-            let trigger: UNNotificationTrigger? = ev.t > 0.05 ? UNTimeIntervalNotificationTrigger(timeInterval: ev.t, repeats: false) : nil
-            try await center.add(UNNotificationRequest(identifier: "isla-\(stamp)-e\(n)", content: content, trigger: trigger))
+            content.userInfo = ["at": now + off, "end": now + total]
+            let trigger: UNNotificationTrigger? = off > 0.05 ? UNTimeIntervalNotificationTrigger(timeInterval: off, repeats: false) : nil
+            try await center.add(UNNotificationRequest(identifier: "isla-\(stamp)-\(i)", content: content, trigger: trigger))
+            off += Double(part.count) / Double(sr)
         }
-        print("[Isla] 字幕 \(lines.count) 句、聲音 \(parts.count) 段，共 \(String(format: "%.1f", total)) 秒；時間 \(times.map { String(format: "%.1f", $0) })")
+        print("[Isla] 通知念 \(parts.count) 段，共 \(String(format: "%.1f", total)) 秒")
         return total
     }
 
@@ -258,60 +251,6 @@ enum NotifySound {
     static func isLate(_ n: UNNotification) -> Bool {
         let at = n.request.content.userInfo["at"] as? Double ?? n.date.timeIntervalSince1970
         return Date().timeIntervalSince1970 - at > 5
-    }
-
-    /// 每條字幕最少停幾秒（太短 iOS 會排隊，字幕越來越慢）
-    static let minGap = 2.5
-
-    /// 把文字平均切成 count 條（英文照詞、中文照字），每條字數差不多
-    static func sentences(_ text: String, count: Int) -> [String] {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let zh = BaseVoice.isChinese(t)
-        let units: [String] = zh ? t.filter { !$0.isWhitespace }.map { String($0) }
-                                 : t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        guard !units.isEmpty else { return [t] }
-        let n = min(count, max(1, units.count / (zh ? 3 : 2)))   // 每條至少 2 個詞／3 個字
-        var out: [String] = []
-        for k in 0..<n {
-            let lo = units.count * k / n, hi = units.count * (k + 1) / n
-            out.append(units[lo..<hi].joined(separator: zh ? "" : " "))
-        }
-        return out
-    }
-
-    /// 通知從排程到真的跳出來會慢一點，所以字幕提早排（App 裡可以調）
-    static var lead: Double { Settings.shared.subLead }
-
-    /// 她真正開口的時間和講話長度（去掉頭尾的安靜）
-    static func speechSpan(_ a: [Float], sr: Int) -> (Double, Double) {
-        let win = sr / 50   // 20ms
-        let nWin = a.count / win
-        guard nWin > 2 else { return (0, Double(a.count) / Double(sr)) }
-        let secPerWin = Double(win) / Double(sr)
-        var rms = [Float](repeating: 0, count: nWin)
-        for w in 0..<nWin {
-            var e: Float = 0
-            for j in (w * win)..<((w + 1) * win) { e += a[j] * a[j] }
-            rms[w] = (e / Float(win)).squareRoot()
-        }
-        let thr = rms.sorted()[Int(Double(nWin - 1) * 0.8)] * 0.12
-        let first = rms.firstIndex(where: { $0 > thr }) ?? 0
-        let last = rms.lastIndex(where: { $0 > thr }) ?? (nWin - 1)
-        return (Double(first) * secPerWin, max(0.5, Double(last - first) * secPerWin))
-    }
-
-    /// 每條字幕開始的秒數：照字數平均分配，節奏穩定
-    static func lineTimes(_ lines: [String], start: Double, span: Double) -> [Double] {
-        guard lines.count > 1 else { return [0] }
-        let weights = lines.map { Double($0.count) }
-        let totalW = weights.reduce(0, +)
-        var times: [Double] = [0]
-        var acc = 0.0
-        for k in 0..<(lines.count - 1) {
-            acc += weights[k]
-            times.append(max(0.1, start + acc / totalW * span - lead))
-        }
-        return times
     }
 
     /// 超過 28 秒就在最安靜的地方切開
