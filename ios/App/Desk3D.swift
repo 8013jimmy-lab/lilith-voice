@@ -11,6 +11,8 @@ struct Desk3DScreen: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
+            // 主畫面稍微壓暗，桌子比較跳出來
+            Color.black.opacity(0.3).ignoresSafeArea()
             Desk3DView(open: open)
                 .ignoresSafeArea()
             Button(action: close) {
@@ -69,13 +71,14 @@ final class Desk3DController: NSObject {
     private var held: Toy?
     private var touch: CGPoint = .zero
     private let lift: Float = 5
-    private let deskW: Float = 60, deskD: Float = 34
+    private let deskW: Float = 36, deskD: Float = 50
 
     func makeView() -> SCNView {
         let v = SCNView(frame: .zero)
         v.scene = scene
         v.antialiasingMode = .multisampling4X
-        v.backgroundColor = .black
+        v.backgroundColor = .clear
+        v.isOpaque = false
         v.isPlaying = true
         v.rendersContinuously = true
         view = v
@@ -105,10 +108,8 @@ final class Desk3DController: NSObject {
         scene.physicsWorld.gravity = SCNVector3(0, -60, 0)
         scene.physicsWorld.speed = 1
 
-        // 背景：房間的圖（白天或晚上那張），暗一點
-        let roomName = night > 0.5 ? "VesperRoomNight" : (sky.wDusk > 0.5 ? "VesperRoomDusk" : "VesperRoomDay")
-        if let room = ToyArt.image(roomName) { scene.background.contents = room } else { scene.background.contents = UIColor.black }
-        scene.background.intensity = 0.55
+        // 背景透明：後面直接看到主畫面的房間和窗外的天空
+        scene.background.contents = UIColor.clear
 
         // 桌子：上面貼房間圖裡的桌面木紋
         let desk = SCNBox(width: CGFloat(deskW), height: 2, length: CGFloat(deskD), chamferRadius: 0.4)
@@ -116,6 +117,9 @@ final class Desk3DController: NSObject {
         if let room = ToyArt.image("VesperRoomDay")?.cgImage, let wood = room.cropping(to: CGRect(x: 0, y: 1615, width: 853, height: 170)) {
             top.diffuse.contents = UIImage(cgImage: wood)
             top.diffuse.magnificationFilter = .nearest
+            // 木紋條是橫的，桌子變深了，往深度方向重複幾次
+            top.diffuse.contentsTransform = SCNMatrix4MakeScale(1, 5, 1)
+            top.diffuse.wrapT = .repeat
         } else {
             top.diffuse.contents = UIColor(red: 0.6, green: 0.38, blue: 0.2, alpha: 1)
         }
@@ -178,11 +182,12 @@ final class Desk3DController: NSObject {
         cam.camera = SCNCamera()
         // 手機是直的：用橫向視角，整張桌子的寬度都看得到
         cam.camera?.projectionDirection = .horizontal
-        cam.camera?.fieldOfView = 58
+        cam.camera?.fieldOfView = 40
         cam.camera?.zNear = 1
         cam.camera?.zFar = 400
-        cam.position = SCNVector3(0, 40, 46)
-        cam.look(at: SCNVector3(0, 2, 2))
+        // 從上面斜斜往下看：桌子鋪滿下面四分之三，上面露出房間和窗外
+        cam.position = SCNVector3(0, 36, 10)
+        cam.look(at: SCNVector3(0, 0, -6))
         scene.rootNode.addChildNode(cam)
         view?.pointOfView = cam
 
@@ -198,7 +203,8 @@ final class Desk3DController: NSObject {
                 node.position = SCNVector3(sx.isFinite ? sx : 0, 1, sz.isFinite ? sz : 0)
                 node.eulerAngles.y = Float(v[2])
             } else {
-                node.position = SCNVector3(Float(toy.rawValue - 1) * 17, 1, 0)
+                let spots: [(Float, Float)] = [(-8, -13), (8, -1), (-3, 13)]
+                node.position = SCNVector3(spots[toy.rawValue].0, 1, spots[toy.rawValue].1)
             }
             let body = SCNPhysicsBody(type: .dynamic, shape: SCNPhysicsShape(node: node, options: [.type: SCNPhysicsShape.ShapeType.boundingBox, .keepAsCompound: true]))
             body.mass = 1

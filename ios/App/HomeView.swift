@@ -230,6 +230,7 @@ struct HomeView: View {
                     // 桌上的小模型（SpriteKit 物理）；手勢在下面統一處理
                     SpriteView(scene: desk, isPaused: away, options: [.allowsTransparency])
                         .allowsHitTesting(false)
+                        .opacity(show3D ? 0 : 1)
                     Canvas { ctx, _ in
                         ScenePaint.lightning(ctx, map: map, sky: sky, t: t, wholeScreen: true)
                         if venus.away {
