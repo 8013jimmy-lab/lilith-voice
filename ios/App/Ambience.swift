@@ -113,6 +113,7 @@ final class Ambience: ObservableObject {
         engine.prepare()
         do { try engine.start() } catch {
             lastError = "引擎：\(error.localizedDescription)"
+            print("[Session] 背景聲音引擎開不起來：\((error as NSError).code)｜\(AudioSess.describe())")
             running = false
             retryAt = Date().addingTimeInterval(5)
             print("[Vesper] 背景聲音開不起來，5 秒後再試：\(error.localizedDescription)")

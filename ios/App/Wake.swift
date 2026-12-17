@@ -90,31 +90,24 @@ final class Wake: ObservableObject {
 
     private func check() {
         guard wanted, !interrupted else { return }
-        if paused || Talk.shared.active {
-            // 對話中麥克風是對話的：不能改音訊模式、不能換引擎，不然對話的麥克風會打不開。
-            // 無聲的引擎被換路線停掉的話，只把同一個引擎原地開回來（不動音訊模式）
-            if let e = engine, !e.isRunning { try? e.start() }
-            return
+        // 對話中聲音和麥克風都是對話的，這裡什麼都不碰
+        if paused || Talk.shared.active { return }
+        if engine?.isRunning != true {
+            print("[Wake] 引擎停了，重開")
+            startEngine(listen: nameOn)
         }
-        if engine?.isRunning != true { startEngine(listen: nameOn) }
     }
 
     // MARK: 對話時讓出麥克風
 
-    /// 對話開始：停掉聽名字，只留無聲的聲音讓 App 繼續醒著；對話用耳機的麥克風
+    /// 對話開始：自己的引擎整個停掉，聲音和麥克風全部交給對話（一次只有一個在用）。
+    /// 對話開著麥克風，鎖定螢幕時 App 一樣不會被暫停
     func pause() {
         guard wanted else { return }
-        // 已經是對話模式（例如連續兩次對話）就不要再重設一次
-        if paused, engine?.isRunning == true, !tapped { return }
         paused = true
-        startEngine(listen: false, talking: true)
-    }
-
-    /// 對話的麥克風開不起來時叫：重新設好對話用的音訊模式、重開無聲引擎（只在對話自己沒在用麥克風時叫）
-    func resetForTalk() {
-        guard wanted else { return }
-        paused = true
-        startEngine(listen: false, talking: true)
+        stopEngine()
+        status = "對話中"
+        print("[Wake] 讓給對話")
     }
 
     /// 對話結束（或被取消）：等一下確定沒有新的對話，再回去待命
@@ -125,6 +118,7 @@ final class Wake: ObservableObject {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Talk.shared.active, self.paused, self.wanted else { return }
             self.paused = false
+            print("[Wake] 對話結束，回去待命")
             if !self.interrupted { self.startEngine(listen: self.nameOn) }
         }
     }
@@ -143,21 +137,21 @@ final class Wake: ObservableObject {
 
     // MARK: 聲音
 
-    private func options(talking: Bool) -> AVAudioSession.CategoryOptions {
+    private func options() -> AVAudioSession.CategoryOptions {
         var o: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP, .defaultToSpeaker]
         // 要聽你講話時用耳機的麥克風（藍牙耳機這時音質會變差一點）
-        if nameOn || talking { o.insert(.allowBluetooth) }
+        if nameOn { o.insert(.allowBluetooth) }
         // 只有喊名字、沒開按耳機：不搶別的 App 的音樂
         if !pressOn { o.insert(.mixWithOthers) }
         return o
     }
 
-    private func startEngine(listen: Bool, talking: Bool = false) {
+    private func startEngine(listen: Bool) {
         stopEngine()
-        let s = AVAudioSession.sharedInstance()
+        // 對話還開著就不能動（麥克風是它的）
+        guard !Talk.shared.active else { print("[Wake] 對話中，不開引擎"); return }
         do {
-            try s.setCategory(.playAndRecord, mode: .default, options: options(talking: talking))
-            try s.setActive(true)
+            try AudioSess.use(.playAndRecord, options: options(), by: "Wake")
         } catch {
             status = "聲音開不起來：\(error.localizedDescription)"
             print("[Wake] \(status)")
@@ -190,6 +184,7 @@ final class Wake: ObservableObject {
             return
         }
         engine = e
+        print("[Wake] 引擎開了（\(listening ? "在聽名字" : "只放無聲")）\(AudioSess.describe())")
         nowPlaying()
         var parts: [String] = []
         if pressOn { parts.append("按耳機待命中") }
@@ -201,6 +196,7 @@ final class Wake: ObservableObject {
         if let e = engine {
             if e.isRunning { e.stop() }
             if tapped { e.inputNode.removeTap(onBus: 0) }
+            print("[Wake] 引擎停了")
         }
         tapped = false
         engine = nil
@@ -263,13 +259,12 @@ final class Wake: ObservableObject {
 
     private func interruption(began: Bool, resume: Bool) {
         guard wanted else { return }
+        print("[Wake] 打斷\(began ? "開始" : "結束")")
         if began {
-            // 對話中被打斷的不算（對話自己會結束）；待命中被打斷就先放手
-            if !Talk.shared.active {
-                interrupted = true
-                stopEngine()
-                status = "被別的聲音打斷，回到 App 會接回來"
-            }
+            // 先放手（對話中被打斷的話，對話自己會結束）
+            interrupted = true
+            stopEngine()
+            status = "被別的聲音打斷，回到 App 會接回來"
         } else if resume || interrupted {
             // 電話講完之類：系統說可以接回來
             interrupted = false

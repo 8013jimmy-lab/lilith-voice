@@ -19,17 +19,20 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// 整段對話結束的時間（金星等一下就飛回去）
     @Published var endedAt: Date?
 
-    var active: Bool { phase != .idle }
+    /// 對話進行中（包含剛開始、還沒打招呼的那一下），耳機待命看這個決定能不能碰麥克風
+    var active: Bool { phase != .idle || sessionID != nil }
 
     private var player: AVAudioPlayer?
     private var meter: Timer?
     private var playDone: CheckedContinuation<Void, Never>?
     private var session: Task<Void, Never>?
     private var sessionID: UUID?
-    private var engine: AVAudioEngine?
+    /// 整段對話共用的麥克風（只有對話在用，耳機待命那時候已經讓出來了）
+    private var mic: AVAudioEngine?
+    private let feed = MicFeed()
     private var recTask: SFSpeechRecognitionTask?
     private var lBest = "", lLast = Date(), lFinal = false
-    private var tapped = false
+    private var interruptObs: NSObjectProtocol?
 
     private let greetings = ["Mm, I'm here.", "I'm right here.", "You called me?", "Hm? I'm here.", "Here I am."]
 
@@ -47,7 +50,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         session?.cancel(); session = nil
         sessionID = nil
         stopListening()
-        player?.stop()
+        player?.stop(); player = nil
         finishPlay()
         if phase != .idle { phase = .idle; level = 0; endedAt = Date() }
         Wake.shared.talkDone()
@@ -61,13 +64,22 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 endedAt = Date()
                 session = nil
                 sessionID = nil
-                // 耳機待命開著的話交還給它（它會設好自己的音訊模式），不然回到只播放
+                // 先把麥克風關乾淨，再交還給耳機待命（它會設好自己的音訊模式），不然回到只播放
+                stopListening()
+                player?.stop(); player = nil
+                print("[Talk] 對話結束")
                 if Wake.shared.wanted { Wake.shared.talkDone() }
-                else { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers]) }
+                else { try? AudioSess.use(.playback, mode: .spokenAudio, options: [.duckOthers], by: "Talk 結束") }
             }
         }
-        // 耳機待命：先把麥克風讓出來
+        print("[Talk] 對話開始")
+        // 一次只有一個在用麥克風：耳機待命先把引擎整個停掉，再由對話設音訊模式、開麥克風
         Wake.shared.pause()
+        watchInterruptions()
+        do { try AudioSess.use(.playAndRecord, options: Self.talkOptions, by: "Talk 開始") }
+        catch { note = "聲音開不起來：\(error.localizedDescription)" }
+        // 鎖定螢幕時要靠開著的麥克風讓 App 不被暫停，所以一開始就開（打招呼的時候收到的聲音丟掉）
+        if await askPermissions() { _ = await openMic() }
         Isla.shared.preloadSoon(background: false)
         let line = greetings.randomElement()!
         phase = .greeting
@@ -100,13 +112,27 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    /// 來電、鬧鐘之類打斷：對話直接結束，不跟系統搶麥克風
+    private func watchInterruptions() {
+        guard interruptObs == nil else { return }
+        interruptObs = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
+            let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            guard type == .began else { return }
+            MainActor.assumeIsolated {
+                guard Talk.shared.active else { return }
+                print("[Talk] 被打斷（來電之類），結束對話")
+                Talk.shared.stop()
+            }
+        }
+    }
+
     // MARK: 她說話
 
     private func say(_ text: String, cacheable: Bool) async {
         phase = phase == .greeting ? .greeting : .speaking
         do {
             let url = try await voice(text, cacheable: cacheable)
-            try Self.talkSession()
+            try AudioSess.use(.playAndRecord, options: Self.talkOptions, by: "Talk 念話")
             let p = try AVAudioPlayer(contentsOf: url)
             p.isMeteringEnabled = true
             p.delegate = self
@@ -180,65 +206,21 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     /// 開麥克風辨識（台灣中文）。講完停 1.3 秒就送出；一開始 firstWait 秒都沒聲音就回 nil
+    /// 麥克風整段對話只開一次、一直開著（念話的時候收到的聲音直接丟掉），
+    /// 不再每一輪關掉又重開：一直重開麥克風就是第三輪以後打不開的原因
     private func listen(firstWait: Double) async -> String? {
         guard await askPermissions(), let rec = SFSpeechRecognizer(locale: Locale(identifier: "zh-TW")), rec.isAvailable else { return nil }
-        do { try Self.talkSession() } catch { note = "麥克風打不開：\(error.localizedDescription)"; return nil }
-        // 剛念完的聲音放掉，硬體切好再開麥克風
         player = nil
-        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard await openMic() else { return nil }
+        // 剛念完的尾音不要收進去
+        try? await Task.sleep(nanoseconds: 200_000_000)
         if Task.isCancelled { return nil }
 
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
-        // 每次都用新的 AVAudioEngine，才會拿到切換後的麥克風格式
-        // 麥克風格式還是 0 Hz 的話（硬體還沒切好），重新啟動一次再試；裝上去前一定要檢查，不然 App 會直接關掉
-        var engine = AVAudioEngine()
-        var fmt = engine.inputNode.outputFormat(forBus: 0)
-        if !Self.usable(engine.inputNode, fmt) {
-            try? AVAudioSession.sharedInstance().setActive(false)
-            try? Self.talkSession()
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            engine = AVAudioEngine()
-            fmt = engine.inputNode.outputFormat(forBus: 0)
-        }
-        guard Self.usable(engine.inputNode, fmt) else { note = "麥克風還沒準備好，再按一次天空試試"; return nil }
-        // 開麥克風：失敗的話整個重來，最多試 3 次
-        // （第 2 次換新引擎；第 3 次連音訊模式一起重設，耳機待命開著時由它重設）
-        var started = false
-        for attempt in 0..<3 {
-            if Task.isCancelled { stopListening(); return nil }
-            if attempt > 0 {
-                stopListening()
-                if attempt == 2 && Wake.shared.wanted { Wake.shared.resetForTalk() }
-                try? Self.talkSession()
-                try? await Task.sleep(nanoseconds: attempt == 1 ? 300_000_000 : 600_000_000)
-                engine = AVAudioEngine()
-                fmt = engine.inputNode.outputFormat(forBus: 0)
-                guard Self.usable(engine.inputNode, fmt) else { continue }
-            } else {
-                stopListening()
-            }
-            self.engine = engine
-            // 同一個麥克風只能裝一個 tap：先拿掉再裝
-            engine.inputNode.removeTap(onBus: 0)
-            Self.tap(engine.inputNode, fmt, req)
-            tapped = true
-            engine.prepare()
-            do {
-                try engine.start()
-                started = true
-                break
-            } catch {
-                print("[Talk] 麥克風第 \(attempt + 1) 次打不開：\((error as NSError).code) \(error.localizedDescription)")
-                if attempt == 2 { note = "麥克風打不開：\(error.localizedDescription)" }
-            }
-        }
-        guard started else {
-            stopListening()
-            if note.isEmpty { note = "麥克風還沒準備好，再按一次天空試試" }
-            return nil
-        }
+        feed.set(req)
+        print("[Talk] 開始聽（麥克風 \(mic?.isRunning == true ? "開著" : "沒開")）")
 
         let start = Date()
         lBest = ""; lLast = Date(); lFinal = false
@@ -255,11 +237,67 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if lBest.isEmpty && Date().timeIntervalSince(start) > firstWait { break }
             if !lBest.isEmpty && Date().timeIntervalSince(lLast) > 1.3 { break }
             if Date().timeIntervalSince(start) > 30 { break }
+            // 換耳機、被打斷之類讓麥克風停了：重開一次，聽到的話接著用新的
+            if mic?.isRunning != true {
+                print("[Talk] 聽的時候麥克風停了，重開")
+                feed.set(nil)
+                guard await openMic() else { break }
+                feed.set(req)
+            }
         }
         let best = lBest
-        stopListening()
+        feed.set(nil)
+        recTask?.cancel(); recTask = nil
         req.endAudio()
+        print("[Talk] 聽完：\(best.isEmpty ? "（沒聽到）" : best)")
         return best.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 開麥克風（已經開著就不動）。失敗最多再試兩次，每次都換新的引擎
+    private func openMic() async -> Bool {
+        if let e = mic, e.isRunning { return true }
+        var last: Error?
+        for attempt in 0..<3 {
+            if Task.isCancelled { return false }
+            closeMic()
+            if attempt > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(attempt) * 400_000_000)
+                try? AudioSess.use(.playAndRecord, options: Self.talkOptions, by: "Talk 重開麥克風")
+            }
+            let e = AVAudioEngine()
+            let input = e.inputNode
+            let fmt = input.outputFormat(forBus: 0)
+            // 格式是 0 Hz（硬體還沒切好）時裝上去 App 會直接關掉，一定要先檢查
+            guard Self.usable(input, fmt) else {
+                print("[Talk] 第 \(attempt + 1) 次：麥克風格式還沒好（\(fmt.sampleRate) Hz）")
+                continue
+            }
+            input.removeTap(onBus: 0)
+            Self.tap(input, fmt, feed)
+            e.prepare()
+            do {
+                try e.start()
+                mic = e
+                print("[Talk] 麥克風開了（第 \(attempt + 1) 次，\(Int(fmt.sampleRate)) Hz）\(AudioSess.describe())")
+                return true
+            } catch {
+                last = error
+                input.removeTap(onBus: 0)
+                print("[Talk] 第 \(attempt + 1) 次麥克風打不開：\((error as NSError).code) \(error.localizedDescription)｜\(AudioSess.describe())")
+            }
+        }
+        note = last.map { "麥克風打不開：\($0.localizedDescription)" } ?? "麥克風還沒準備好，再叫她一次試試"
+        return false
+    }
+
+    private func closeMic() {
+        feed.set(nil)
+        if let e = mic {
+            if e.isRunning { e.stop() }
+            e.inputNode.removeTap(onBus: 0)
+            print("[Talk] 麥克風關了")
+        }
+        mic = nil
     }
 
     private static func usable(_ input: AVAudioInputNode, _ fmt: AVAudioFormat) -> Bool {
@@ -267,18 +305,17 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return fmt.sampleRate > 0 && fmt.channelCount > 0 && hw.sampleRate == fmt.sampleRate && hw.channelCount > 0
     }
 
-    /// 整段對話都用同一種音訊模式（能播也能錄），中途不切換，麥克風才不會出錯
-    private static func talkSession() throws {
-        let s = AVAudioSession.sharedInstance()
-        if s.category != .playAndRecord {
-            try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers, .allowBluetoothA2DP])
-        }
-        try s.setActive(true)
+    /// 對話用的音訊模式：整段對話只設這一次，中途不切換
+    /// 耳機待命開著時用耳機的麥克風（藍牙耳機音質會變差一點）
+    private static var talkOptions: AVAudioSession.CategoryOptions {
+        var o: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .duckOthers, .allowBluetoothA2DP]
+        if Wake.shared.wanted { o.insert(.allowBluetooth) }
+        return o
     }
 
     // 這兩個回呼在聲音／辨識的執行緒上跑，不能綁在主執行緒
-    nonisolated private static func tap(_ input: AVAudioInputNode, _ fmt: AVAudioFormat, _ req: SFSpeechAudioBufferRecognitionRequest) {
-        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in req.append(buf) }
+    nonisolated private static func tap(_ input: AVAudioInputNode, _ fmt: AVAudioFormat, _ feed: MicFeed) {
+        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, _ in feed.append(buf) }
     }
 
     nonisolated private static func recognize(_ rec: SFSpeechRecognizer, _ req: SFSpeechAudioBufferRecognitionRequest,
@@ -289,13 +326,8 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func stopListening() {
-        if let engine {
-            if engine.isRunning { engine.stop() }
-            if tapped { engine.inputNode.removeTap(onBus: 0) }
-        }
-        tapped = false
-        engine = nil
         recTask?.cancel(); recTask = nil
+        closeMic()
     }
 
     // MARK: 她要做的事（放歌、開網頁、滑 Reels）：先念完再做
@@ -310,5 +342,54 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if opens, let u = json["url"] as? String, let url = URL(string: u) {
             await UIApplication.shared.open(url)
         }
+    }
+}
+
+/// 麥克風的聲音送到哪一段辨識：在聲音執行緒上跑，所以用鎖保護；沒在聽的時候直接丟掉
+nonisolated final class MicFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var req: SFSpeechAudioBufferRecognitionRequest?
+
+    func set(_ r: SFSpeechAudioBufferRecognitionRequest?) {
+        lock.lock(); req = r; lock.unlock()
+    }
+
+    func append(_ buf: AVAudioPCMBuffer) {
+        lock.lock(); let r = req; lock.unlock()
+        r?.append(buf)
+    }
+}
+
+/// 所有改音訊模式的地方都走這裡：一樣的設定就不重設（重設會讓正在跑的引擎停掉），每一步都印 [Session]
+@MainActor
+enum AudioSess {
+    static func use(_ cat: AVAudioSession.Category, mode: AVAudioSession.Mode = .default,
+                    options: AVAudioSession.CategoryOptions, by who: String) throws {
+        let s = AVAudioSession.sharedInstance()
+        if s.category != cat || s.mode != mode || s.categoryOptions != options {
+            do {
+                try s.setCategory(cat, mode: mode, options: options)
+                print("[Session] \(who)：設成 \(name(cat)) 選項 \(options.rawValue)")
+            } catch {
+                print("[Session] \(who)：設 \(name(cat)) 失敗 \((error as NSError).code) \(error.localizedDescription)")
+                throw error
+            }
+        }
+        do { try s.setActive(true) } catch {
+            print("[Session] \(who)：啟用失敗 \((error as NSError).code) \(error.localizedDescription)")
+            throw error
+        }
+    }
+
+    /// 目前的模式和聲音走哪裡（印 log 用）
+    static func describe() -> String {
+        let s = AVAudioSession.sharedInstance()
+        let ins = s.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ",")
+        let outs = s.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+        return "［\(name(s.category)) 選項 \(s.categoryOptions.rawValue)、輸入 \(ins.isEmpty ? "無" : ins)、輸出 \(outs)、\(Int(s.sampleRate)) Hz］"
+    }
+
+    private static func name(_ c: AVAudioSession.Category) -> String {
+        c.rawValue.replacingOccurrences(of: "AVAudioSessionCategory", with: "")
     }
 }
