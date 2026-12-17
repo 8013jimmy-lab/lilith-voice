@@ -154,6 +154,13 @@ final class Ambience: ObservableObject {
         }
     }
 
+    /// 戶外場景：篝火的劈啪聲、湖水拍岸聲（0～1）；回到房間設回 0
+    func setPlace(fire: Double, water: Double) {
+        guard let st = state else { return }
+        st.fire = Float(fire)
+        st.water = Float(water)
+    }
+
     func talkChanged(_ phase: Talk.Phase) {
         if let l = last { update(weather: l.weather, night: l.night, t: l.t, talk: phase) }
     }
@@ -172,6 +179,7 @@ final class Ambience: ObservableObject {
 /// 即時產生的天氣聲。目標音量由主執行緒寫，聲音執行緒慢慢滑過去。
 nonisolated final class AmbState: @unchecked Sendable {
     var rain: Float = 0, wind: Float = 0, night: Float = 0, master: Float = 0
+    var fire: Float = 0, water: Float = 0
     var thunderCount = 0
 
     private let sr: Float
@@ -182,6 +190,9 @@ nonisolated final class AmbState: @unchecked Sendable {
     private var windLP: Float = 0, windLP2: Float = 0, gustT: Double = 0
     private var crT: Double = 0, crPh1: Float = 0, crPh2: Float = 0
     private var thEnv: Float = 0, thLP: Float = 0, thLP2: Float = 0, thSeen = 0
+    private var gFire: Float = 0, gWater: Float = 0
+    private var fireLP: Float = 0, fireLP2: Float = 0, pop: Float = 0, popHP: Float = 0, popPrev: Float = 0
+    private var waveT: Double = 0, waterLP: Float = 0, waterLow: Float = 0, plip: Float = 0, plipPh: Float = 0, plipStep: Float = 0
 
     init(sr: Double) { self.sr = Float(sr) }
 
@@ -201,6 +212,8 @@ nonisolated final class AmbState: @unchecked Sendable {
             gWind += (wind - gWind) * glide
             gNight += (night - gNight) * glide
             gMaster += (master - gMaster) * glide * 4
+            gFire += (fire - gFire) * glide
+            gWater += (water - gWater) * glide
 
             // 雨：去掉低頻的沙沙聲，加上偶爾打在窗上的水滴
             let w = white()
@@ -254,6 +267,43 @@ nonisolated final class AmbState: @unchecked Sendable {
                 let crack = tw * powf(thEnv, 14) * 0.35
                 s += (thLP2 * 70 * thEnv + crack)
                 thEnv *= thDecay
+            }
+
+            // 篝火：低低的呼呼聲，加上一下一下的劈啪
+            if gFire > 0.001 {
+                fireLP += (white() - fireLP) * 0.02
+                fireLP2 += (fireLP - fireLP2) * 0.05
+                s += fireLP2 * 2.2 * gFire
+                if (white() + 1) * 0.5 < 0.0007 * gFire * (1 - 0.6 * gRain) {
+                    pop = 0.5 + 0.5 * (white() + 1) * 0.5
+                }
+                if pop > 0.001 {
+                    let n = white()
+                    popHP = 0.6 * (popHP + n - popPrev)
+                    popPrev = n
+                    s += popHP * pop * 0.5 * gFire
+                    pop *= 0.992
+                }
+            }
+
+            // 湖水：一波一波拍岸，偶爾小魚跳一下
+            if gWater > 0.001 {
+                waveT += dt
+                let wave = Float(0.5 + 0.5 * sin(waveT * 2 * .pi * 0.17) * sin(waveT * 2 * .pi * 0.061 + 0.7))
+                waterLP += (white() - waterLP) * 0.08
+                waterLow += (waterLP - waterLow) * 0.006
+                s += (waterLP - waterLow) * 0.55 * wave * wave * gWater
+                if (white() + 1) * 0.5 < 0.00002 * gWater {
+                    plip = 1
+                    plipStep = twoPi * (650 + 500 * (white() + 1) * 0.5) / sr
+                }
+                if plip > 0.001 {
+                    plipPh += plipStep
+                    plipStep *= 1.00012
+                    if plipPh > twoPi { plipPh -= twoPi }
+                    s += sinf(plipPh) * plip * 0.05 * gWater
+                    plip *= 0.9975
+                }
             }
 
             out[i] = tanhf(s * gMaster)

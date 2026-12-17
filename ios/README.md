@@ -55,9 +55,20 @@ Netlify 環境變數加上 `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`（例如 `
 ## 主畫面（窗邊的天空）
 
 - 檔案：`HomeView.swift`、`SkyModel.swift`、`Talk.swift`、`VesperScene.metal`（都要勾 Vesper App target），`IslaApp.swift` 換新版。
-- 圖片不放在 repo：把 `VesperRoomDay/Dusk/Night`、`VesperCityDay/Dusk/Night`、`VesperTreesDay/Dusk/Night` 九張 PNG 拖進 `Assets.xcassets`，名字照這樣。
+- 圖片在 `ios/VesperHomeImages/`：把裡面每個 `.imageset` 資料夾整個拖進 Xcode 的 `Assets.xcassets`（名字不要改）。
 - Info 要有 `Privacy - Microphone Usage Description` 和 `Privacy - Speech Recognition Usage Description`。
 - 鬧鐘、提醒、行事曆：`PhoneActions.swift`（要勾 Vesper App target）。主畫面對話時她說要設鬧鐘，會真的用 AlarmKit 設（不會出現在「時鐘」App 的列表，但時間到會像鬧鐘一樣響，靜音也會響）；設不成就改口說沒設成功。Info 要加三個：`NSAlarmKitUsageDescription`、`Privacy - Reminders Full Access Usage Description`、`Privacy - Calendars Write Only Usage Description`。傳訊息和控制音樂在主畫面還不能用，她會直接講。
 - 太陽、月亮、金星、星星用台中的真實位置在手機上算；天氣每 20 分鐘從 Open-Meteo 抓（免費、不用金鑰）。
 - 右上角齒輪是原本的設定頁，多了「主畫面」：窗戶朝向、預覽別的時間和天氣。
 - 背景聲音：`Ambience.swift`（要勾 Vesper App target）。雨、風、蟲鳴、雷聲都是程式即時產生，跟著天空同一份天氣。背景音樂：把檔案改名 `VesperBGM.m4a`（或 mp3）拖進 Xcode、勾 Vesper App，就會小聲重複播放。齒輪的「主畫面」可以開關和調音量；她說話、聽你講時會自動變小聲。
+
+## 桌上的小模型（釣魚、篝火、種菜）
+
+- 檔案：`Toys.swift`、`Desk2D.swift`、`Desk3D.swift`、`Outdoor.swift`（都要勾 Vesper App target），`HomeView.swift`、`Ambience.swift` 換新版。不用加新的 Info。
+- 圖片：`ios/VesperHomeImages/` 裡新增的 14 個 imageset（`VesperProp*`、`VesperLake*`、`VesperCamp*`、`VesperGarden*`、`VesperFishSheet`、`VesperVeggieSheet`）拖進 `Assets.xcassets`。
+- 2D：主畫面桌上三個模型，SpriteKit 物理。按住會拿起來晃，放開掉回桌上，甩出去會飛、互相撞；位置會記住。點一下模型就走進那個場景。
+- 3D：點桌面空的地方，拉近成 3D 的桌子（SceneKit 物理）。模型是用同一張圖在程式裡長成方塊模型；拖著走、甩出去會翻滾；點模型進場景，左上角回去。
+- 場景：天空、太陽、月亮、星星、雲、雨都跟主畫面同一套。金星在場景裡，按住天空她一樣飛過來，放開就聊天。
+  - 湖邊：點水面拋竿，浮標沉下去（有「！」）時點一下，按住收線、線太緊就放開。12 種魚，看時間、天氣、季節出現；右上角是圖鑑。
+  - 篝火：點火堆加柴（柴會慢慢變少但不會熄），按住旁邊地上烤棉花糖，放開就吃。有劈啪聲。
+  - 菜園：3×2 塊地，6 種菜。點空地選種子、點菜澆水、長好了（會閃）點一下收成。照真實時間長；沒水長得慢、不會枯；下雨算澆水。菜可以收的時候，主畫面桌上的菜園模型也會閃。

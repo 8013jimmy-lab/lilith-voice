@@ -3,6 +3,7 @@
 // 按住窗外的天空，金星會從她真實的位置飛過來，在你手指旁慢慢轉圈；放開就開始聊天。
 // 圖片放在 Assets.xcassets：VesperRoomDay/Dusk/Night、VesperCityDay/Dusk/Night、VesperTreesDay/Dusk/Night
 import Combine
+import SpriteKit
 import SwiftUI
 
 // MARK: - 圖片座標（原圖 853×1845）和螢幕座標的換算
@@ -19,6 +20,12 @@ struct SceneMap {
     let size: CGSize
     let scale: CGFloat
     let origin: CGPoint
+    // 看得到天空的範圍；主畫面是窗戶，戶外場景是整片天空
+    var skyRect = SceneMap.glass
+    var horizon = SceneMap.horizonY
+    var topAlt = SceneMap.topAlt
+    var halfFOV = SceneMap.halfFOV
+    var windowed = true
 
     init(size: CGSize) {
         self.size = size
@@ -26,26 +33,36 @@ struct SceneMap {
         origin = CGPoint(x: (size.width - Self.imageSize.width * scale) / 2, y: (size.height - Self.imageSize.height * scale) / 2)
     }
 
+    /// 戶外場景用：天空一直到 skyBottom，地平線在 horizon
+    init(size: CGSize, skyBottom: CGFloat, horizon: CGFloat, topAlt: Double, halfFOV: Double) {
+        self.init(size: size)
+        skyRect = CGRect(x: 0, y: 0, width: Self.imageSize.width, height: skyBottom)
+        self.horizon = horizon
+        self.topAlt = topAlt
+        self.halfFOV = halfFOV
+        windowed = false
+    }
+
     func pt(_ p: CGPoint) -> CGPoint { CGPoint(x: origin.x + p.x * scale, y: origin.y + p.y * scale) }
     func rect(_ r: CGRect) -> CGRect { CGRect(x: origin.x + r.minX * scale, y: origin.y + r.minY * scale, width: r.width * scale, height: r.height * scale) }
     func image(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - origin.x) / scale, y: (p.y - origin.y) / scale) }
 
-    var glassRect: CGRect { rect(Self.glass) }
+    var glassRect: CGRect { rect(skyRect) }
 
-    /// 天上某個方向 → 圖片座標（可能在窗外）
-    static func sky(alt: Double, az: Double, facing: Double) -> CGPoint {
+    /// 天上某個方向 → 圖片座標（可能在看得到的範圍外）
+    func skyPoint(alt: Double, az: Double, facing: Double) -> CGPoint {
         var d = az - facing
         while d > 180 { d -= 360 }
         while d < -180 { d += 360 }
-        let x = glass.midX + CGFloat(d / halfFOV) * glass.width / 2
-        let y = horizonY - CGFloat(alt / topAlt) * horizonY
+        let x = skyRect.midX + CGFloat(d / halfFOV) * skyRect.width / 2
+        let y = horizon - CGFloat(alt / topAlt) * horizon
         return CGPoint(x: x, y: y)
     }
 
     /// 按的地方是不是窗外的天空（地平線以上）
     func isSky(_ screen: CGPoint) -> Bool {
         let p = image(screen)
-        return Self.glass.contains(p) && p.y < Self.horizonY + 20
+        return skyRect.contains(p) && p.y < horizon + 20
     }
 }
 
@@ -141,6 +158,14 @@ struct HomeView: View {
     @AppStorage("homePreviewHour") private var previewHour = 18.5
     @AppStorage("homePreviewWeather") private var previewWeather = "real"
     @State private var showSettings = false
+    // 桌上的小模型：按到哪裡（0 還沒、1 金星、2 模型、3 桌面、4 其他）
+    @State private var touch = 0
+    @State private var touchStart = Date()
+    @State private var heldToy: Toy?
+    @State private var place: Toy?
+    @State private var show3D = false
+    @State private var openAnchor = UnitPoint.center
+    private let desk = DeskScene.shared
     @Environment(\.scenePhase) private var scenePhase
     private static let launch = Date()
 
@@ -150,10 +175,34 @@ struct HomeView: View {
         return start.addingTimeInterval(previewHour * 3600)
     }
 
+    private var away: Bool { place != nil || show3D }
+
     var body: some View {
+        ZStack {
+            home
+            if show3D {
+                Desk3DScreen(open: { t in openPlace(t, anchor: .center) }, close: { withAnimation(.easeInOut(duration: 0.45)) { show3D = false } })
+                    .transition(.opacity.combined(with: .scale(scale: 0.6, anchor: .bottom)))
+                    .zIndex(1)
+            }
+            if let t = place {
+                OutdoorView(toy: t, close: { withAnimation(.easeInOut(duration: 0.5)) { place = nil } })
+                    .transition(.opacity.combined(with: .scale(scale: 0.08, anchor: openAnchor)))
+                    .zIndex(2)
+            }
+        }
+    }
+
+    private func openPlace(_ t: Toy, anchor: UnitPoint) {
+        openAnchor = anchor
+        if talk.active { talk.stop() }
+        withAnimation(.easeInOut(duration: 0.6)) { place = t }
+    }
+
+    private var home: some View {
         GeometryReader { geo in
             let map = SceneMap(size: geo.size)
-            TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: away)) { tl in
                 let now = tl.date
                 let weather = WeatherNow.preview(previewWeather, real: weatherStore.now)
                 let sky = SkyState(date: sceneDate(now), weather: weather)
@@ -177,6 +226,11 @@ struct HomeView: View {
                     Canvas { ctx, _ in
                         ScenePaint.lamp(ctx, map: map, sky: sky, level: talk.level)
                         ScenePaint.clock(ctx, map: map, date: now, temp: weatherStore.now.temp, t: t)
+                    }
+                    // 桌上的小模型（SpriteKit 物理）；手勢在下面統一處理
+                    SpriteView(scene: desk, isPaused: away, options: [.allowsTransparency])
+                        .allowsHitTesting(false)
+                    Canvas { ctx, _ in
                         ScenePaint.lightning(ctx, map: map, sky: sky, t: t, wholeScreen: true)
                         if venus.away {
                             ScenePaint.venus(ctx, at: vp, warm: sky.venusWarm, level: talk.level, alpha: 1, t: t)
@@ -187,22 +241,68 @@ struct HomeView: View {
                     // 聊完安靜 8 秒，她慢慢飛回去
                     if venus.phase == .resting, !talk.active, let e = talk.endedAt, now.timeIntervalSince(e) > 8 { venus.goHome() }
                     Ambience.shared.update(weather: weather, night: sky.wNight, t: t, talk: talk.phase)
+                    ToyStore.shared.growGarden(raining: weather.rain > 0.1)
+                    desk.setLight(night: sky.wNight, dusk: sky.wDusk, gardenReady: ToyStore.shared.gardenReady)
                 }
             }
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { g in
-                        if (venus.phase == .flying && !venus.released) || venus.phase == .circling { venus.move(g.location); return }
-                        guard map.isSky(g.startLocation) else { return }
-                        let sky = SkyState(date: sceneDate(Date()), weather: weatherStore.now)
-                        venus.press(g.location, home: venusHome(sky, map).point)
-                        if talk.active { talk.stop() }
+                        if touch == 0 {
+                            touchStart = Date()
+                            if (venus.phase == .flying && !venus.released) || venus.phase == .circling {
+                                touch = 1
+                            } else if let toy = desk.hit(g.startLocation) {
+                                touch = 2
+                                heldToy = toy
+                                desk.grab(toy, at: g.startLocation)
+                            } else if map.isSky(g.startLocation) {
+                                touch = 1
+                                let sky = SkyState(date: sceneDate(Date()), weather: weatherStore.now)
+                                venus.press(g.location, home: venusHome(sky, map).point)
+                                if talk.active { talk.stop() }
+                            } else if map.image(g.startLocation).y > 1600 {
+                                touch = 3
+                            } else {
+                                touch = 4
+                            }
+                        }
+                        switch touch {
+                        case 1:
+                            if (venus.phase == .flying && !venus.released) || venus.phase == .circling { venus.move(g.location) }
+                        case 2:
+                            desk.move(to: g.location)
+                        default:
+                            break
+                        }
                     }
-                    .onEnded { _ in
-                        guard (venus.phase == .flying && !venus.released) || venus.phase == .circling else { return }
-                        venus.release()
-                        talk.begin()
+                    .onEnded { g in
+                        let kind = touch
+                        touch = 0
+                        let tap = hypot(g.translation.width, g.translation.height) < 10 && Date().timeIntervalSince(touchStart) < 0.35
+                        switch kind {
+                        case 1:
+                            guard (venus.phase == .flying && !venus.released) || venus.phase == .circling else { return }
+                            venus.release()
+                            talk.begin()
+                        case 2:
+                            if tap && !desk.lifted, let toy = heldToy {
+                                desk.cancel()
+                                let p = desk.screenPosition(toy) ?? g.location
+                                openPlace(toy, anchor: UnitPoint(x: p.x / max(1, geo.size.width), y: p.y / max(1, geo.size.height)))
+                            } else {
+                                desk.release(velocity: g.velocity)
+                            }
+                            heldToy = nil
+                        case 3:
+                            if tap {
+                                if talk.active { talk.stop() }
+                                withAnimation(.easeInOut(duration: 0.5)) { show3D = true }
+                            }
+                        default:
+                            break
+                        }
                     }
             )
         }
@@ -217,7 +317,7 @@ struct HomeView: View {
             }
             .padding(.trailing, 6)
         }
-        .overlay(alignment: .bottom) { subtitles.padding(.bottom, 110) }
+        .overlay(alignment: .bottom) { TalkSubtitles(talk: talk).padding(.bottom, 110) }
         .statusBarHidden()
         .sheet(isPresented: $showSettings) { SettingsView() }
         .onChange(of: talk.phase) { _, p in Ambience.shared.talkChanged(p) }
@@ -234,10 +334,10 @@ struct HomeView: View {
 
     /// 她真實的位置（螢幕座標）；看不到的時候放在窗邊靠她那一側
     private func venusHome(_ sky: SkyState, _ map: SceneMap) -> (point: CGPoint, visible: Bool, alpha: Double) {
-        let p = SceneMap.sky(alt: sky.venus.alt, az: sky.venus.az, facing: facing)
-        let g = SceneMap.glass
-        let inside = g.insetBy(dx: 10, dy: 10).contains(p) && p.y < SceneMap.horizonY
-        let clamped = CGPoint(x: min(g.maxX - 6, max(g.minX + 6, p.x)), y: min(SceneMap.horizonY, max(g.minY + 6, p.y)))
+        let p = map.skyPoint(alt: sky.venus.alt, az: sky.venus.az, facing: facing)
+        let g = map.skyRect
+        let inside = g.insetBy(dx: 10, dy: 10).contains(p) && p.y < map.horizon
+        let clamped = CGPoint(x: min(g.maxX - 6, max(g.minX + 6, p.x)), y: min(map.horizon, max(g.minY + 6, p.y)))
         // 白天她其實看不到，淡淡地留在那裡
         let alpha = 0.25 + 0.75 * (1 - smooth(-6, 2, sky.sun.alt))
         return (map.pt(inside ? p : clamped), inside, alpha * (1 - 0.8 * min(1, sky.weather.cloud * 0.9 + sky.weather.rain)))
@@ -270,8 +370,13 @@ struct HomeView: View {
         }
         .brightness(-0.08 * sky.weather.rain * sky.wDay)
     }
+}
 
-    @ViewBuilder private var subtitles: some View {
+/// 對話字幕（主畫面和戶外場景共用）
+struct TalkSubtitles: View {
+    @ObservedObject var talk: Talk
+
+    var body: some View {
         VStack(spacing: 8) {
             if talk.active || !talk.note.isEmpty {
                 if !talk.heard.isEmpty {
@@ -304,7 +409,7 @@ enum ScenePaint {
     static func sky(_ ctx: GraphicsContext, map: SceneMap, sky: SkyState, facing: Double, t: Double) {
         let full = CGRect(origin: .zero, size: map.size)
         let g = map.glassRect
-        let hor = map.pt(CGPoint(x: 0, y: SceneMap.horizonY)).y
+        let hor = map.pt(CGPoint(x: 0, y: map.horizon)).y
         let grad = Gradient(stops: [
             .init(color: sky.skyTop.color, location: 0),
             .init(color: sky.skyMid.color, location: 0.6),
@@ -321,8 +426,8 @@ enum ScenePaint {
                 guard sinAlt > 0.02 else { continue }
                 let alt = asin(sinAlt) / rad
                 let az = Astro.norm(atan2(-s.cosDec * sin(h), s.sinDec * cos(p) - s.cosDec * cos(h) * sin(p)) / rad)
-                let ip = SceneMap.sky(alt: alt, az: az, facing: facing)
-                guard SceneMap.glass.contains(ip) else { continue }
+                let ip = map.skyPoint(alt: alt, az: az, facing: facing)
+                guard map.skyRect.contains(ip) else { continue }
                 let sp = map.pt(ip)
                 let tw = 0.65 + 0.35 * sin(t * (1.2 + hash01(s.seed, 7) * 2) + Double(s.seed))
                 let a = sky.starAlpha * (0.25 + 0.75 * s.mag) * tw
@@ -332,7 +437,7 @@ enum ScenePaint {
         }
 
         // 太陽
-        let sunP = map.pt(SceneMap.sky(alt: sky.sun.alt, az: sky.sun.az, facing: facing))
+        let sunP = map.pt(map.skyPoint(alt: sky.sun.alt, az: sky.sun.az, facing: facing))
         if sky.sun.alt > -3 {
             let low = 1 - smooth(0, 18, sky.sun.alt)
             let core = RGB(hex: 0xfffbe8).mix(RGB(hex: 0xffb060), low)
@@ -346,7 +451,7 @@ enum ScenePaint {
         // 月亮（真實的月相）
         let m = sky.moon
         if m.pos.alt > -2 {
-            let mp = map.pt(SceneMap.sky(alt: m.pos.alt, az: m.pos.az, facing: facing))
+            let mp = map.pt(map.skyPoint(alt: m.pos.alt, az: m.pos.az, facing: facing))
             let haze = 1 - 0.8 * min(1, max(0, sky.weather.cloud - 0.5) * 1.8 + sky.weather.rain)
             let dayFade = 0.45 + 0.55 * (1 - smooth(-4, 10, sky.sun.alt))
             let a = haze * dayFade
@@ -455,7 +560,7 @@ enum ScenePaint {
                     pick(RGB(hex: 0xe8edf7), eveMid, RGB(hex: 0x2a3154)),
                     pick(RGB(hex: 0xc3cde2), eveLow, RGB(hex: 0x1b2140))]
         let alpha = 0.92 - 0.25 * sky.wNight
-        let g = SceneMap.glass
+        let g = map.skyRect
         let speedK = 1 + w.windiness * 5
         var c = ctx
         c.clip(to: Path(map.glassRect))
@@ -464,7 +569,7 @@ enum ScenePaint {
             let span = g.width + cl.width * cellImg + 160
             let speed = (2.2 + hash01(i, 21) * 3) * speedK          // 圖片像素／秒
             let x = g.minX - cl.width * cellImg - 80 + CGFloat((hash01(i, 22) * Double(span) + t * speed).truncatingRemainder(dividingBy: Double(span)))
-            let y = 60 + CGFloat(hash01(i, 23)) * (SceneMap.horizonY - 260) * CGFloat(0.4 + 0.6 * w.cloud)
+            let y = 60 + CGFloat(hash01(i, 23)) * (map.horizon - 260) * CGFloat(0.4 + 0.6 * w.cloud)
             let o = map.pt(CGPoint(x: x, y: y))
             var cc = c
             cc.translateBy(x: o.x, y: o.y)
@@ -478,7 +583,7 @@ enum ScenePaint {
     static func weatherFront(_ ctx: GraphicsContext, map: SceneMap, sky: SkyState, t: Double) {
         let w = sky.weather
         var c = ctx
-        let gr = map.glassRect
+        let gr = map.windowed ? map.glassRect : CGRect(origin: .zero, size: map.size)
         c.clip(to: Path(gr))
         // 陰天、下雨的灰
         let gloom = min(0.35, 0.1 * max(0, w.cloud - 0.5) + 0.22 * w.rain)
@@ -486,7 +591,7 @@ enum ScenePaint {
         // 霧：遠處淡掉
         if w.fog > 0 {
             let fc = RGB(hex: 0xdfe3ea).mix(RGB(hex: 0x9a8a9a), sky.wDusk).mix(RGB(hex: 0x2c3350), sky.wNight)
-            let top = map.pt(CGPoint(x: 0, y: SceneMap.horizonY - 220)).y
+            let top = map.pt(CGPoint(x: 0, y: map.horizon - 220)).y
             c.fill(Path(gr), with: .linearGradient(Gradient(colors: [fc.color.opacity(0.25 * w.fog), fc.color.opacity(0.75 * w.fog), fc.color.opacity(0.45 * w.fog)]),
                                                     startPoint: CGPoint(x: 0, y: top), endPoint: CGPoint(x: 0, y: gr.maxY)))
         }
@@ -505,8 +610,8 @@ enum ScenePaint {
                 p.addLine(to: CGPoint(x: x - len * slant, y: y + len))
             }
             c.stroke(p, with: .color(.white.opacity(0.28 - 0.1 * sky.wNight)), lineWidth: 0.8)
-            // 玻璃上的水珠，慢慢往下滑
-            let m = Int(w.rain * 45)
+            // 玻璃上的水珠，慢慢往下滑（戶外沒有玻璃）
+            let m = map.windowed ? Int(w.rain * 45) : 0
             for i in 0..<m {
                 let r = CGFloat(1.2 + hash01(i, 41) * 2.2)
                 let slide = hash01(i, 42) < 0.35 ? (6 + hash01(i, 43) * 22) : 0.6
