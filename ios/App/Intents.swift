@@ -223,6 +223,18 @@ enum NotifySound {
         return total
     }
 
+    /// 回到 App 時：把念完很久的字幕通知收掉（留 1 分鐘內的，免得還在念的被收掉）
+    static func clearOld() {
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { list in
+            let old = list.filter { $0.request.content.threadIdentifier == "isla-voice" && Date().timeIntervalSince($0.date) > 60 }
+            if !old.isEmpty {
+                print("[Notify] 收掉 \(old.count) 則舊字幕通知")
+                center.removeDeliveredNotifications(withIdentifiers: old.map { $0.request.identifier })
+            }
+        }
+    }
+
     /// 每條字幕最少停幾秒（太短 iOS 會排隊，字幕越來越慢）
     static let minGap = 2.5
 

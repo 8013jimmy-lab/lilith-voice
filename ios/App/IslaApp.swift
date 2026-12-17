@@ -241,6 +241,13 @@ final class NotifyDelegate: NSObject, UNUserNotificationCenterDelegate, @uncheck
     static let shared = NotifyDelegate()
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // 她念的字幕通知：超過 5 秒的舊通知（例如解鎖、回到 App 時才送到）不要再出聲，免得把講過的話再念一次
+        let voice = notification.request.content.threadIdentifier == "isla-voice"
+        if voice, Date().timeIntervalSince(notification.date) > 5 {
+            print("[Notify] 舊的字幕通知不出聲：\(notification.request.content.body.prefix(30))")
+            completionHandler([])
+            return
+        }
         completionHandler([.sound])
     }
 }

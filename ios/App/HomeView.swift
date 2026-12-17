@@ -329,7 +329,7 @@ struct HomeView: View {
         .onChange(of: talk.phase) { _, p in Ambience.shared.talkChanged(p) }
         .onChange(of: scenePhase) { _, p in
             guard launched else { return }
-            if p == .active { Ambience.shared.start(); Wake.shared.foreground() } else { Ambience.shared.stop() }
+            if p == .active { Ambience.shared.start(); Wake.shared.foreground(); NotifySound.clearOld() } else { Ambience.shared.stop() }
         }
         .onDisappear { Ambience.shared.stop() }
         .onAppear { weatherStore.start() }
