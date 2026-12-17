@@ -176,10 +176,12 @@ final class Desk3DController: NSObject {
         // 相機：從前上方斜看桌面
         let cam = SCNNode()
         cam.camera = SCNCamera()
-        cam.camera?.fieldOfView = 46
+        // 手機是直的：用橫向視角，整張桌子的寬度都看得到
+        cam.camera?.projectionDirection = .horizontal
+        cam.camera?.fieldOfView = 58
         cam.camera?.zNear = 1
         cam.camera?.zFar = 400
-        cam.position = SCNVector3(0, 34, 40)
+        cam.position = SCNVector3(0, 40, 46)
         cam.look(at: SCNVector3(0, 2, 2))
         scene.rootNode.addChildNode(cam)
         view?.pointOfView = cam
@@ -191,7 +193,9 @@ final class Desk3DController: NSObject {
             let node = Voxel.model(img, height: toy.height3D, columns: 30, depth: toy.depthVoxels)
             if toy.rawValue < saved.count, saved[toy.rawValue].count == 3 {
                 let v = saved[toy.rawValue]
-                node.position = SCNVector3(Float(v[0]), 1, Float(v[1]))
+                let sx = min(deskW / 2 - 6, max(-deskW / 2 + 6, Float(v[0])))
+                let sz = min(deskD / 2 - 5, max(-deskD / 2 + 5, Float(v[1])))
+                node.position = SCNVector3(sx.isFinite ? sx : 0, 1, sz.isFinite ? sz : 0)
                 node.eulerAngles.y = Float(v[2])
             } else {
                 node.position = SCNVector3(Float(toy.rawValue - 1) * 17, 1, 0)
