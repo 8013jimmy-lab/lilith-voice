@@ -78,7 +78,6 @@ final class VenusCall: ObservableObject {
     var start = Date()
     var angle0: Double = 0
     var current: CGPoint = .zero
-    var restingSince = Date()
     var released = false               // 還在飛就放開了：飛到放開的地方停下
 
     let flyTime = 3.2, returnTime = 4.0
@@ -100,7 +99,6 @@ final class VenusCall: ObservableObject {
 
     func release() {
         restCenter = finger
-        restingSince = Date()
         if phase == .circling { phase = .resting }
         else if phase == .flying { released = true }
     }
