@@ -91,8 +91,31 @@ enum AudioIO {
             var s = 0.95 / pk
             var limited = [Float](repeating: 0, count: res.count)
             vDSP_vsmul(res, 1, &s, &limited, 1, vDSP_Length(res.count))
-            return limited
+            res = limited
         }
-        return res
+        return smoothEdges(res, sr: sr)
+    }
+
+    /// 開頭結尾不爆音：去掉直流偏移、頭尾各淡入淡出幾毫秒，前面再墊一小段無聲
+    /// （聲音從 0 開始，播放器剛啟動、喇叭剛切換時也不會「啪」一聲）
+    static func smoothEdges(_ a: [Float], sr: Int, fadeIn: Double = 0.012, fadeOut: Double = 0.02, lead: Double = 0.04) -> [Float] {
+        guard !a.isEmpty, sr > 0 else { return a }
+        var mean: Float = 0
+        vDSP_meanv(a, 1, &mean, vDSP_Length(a.count))
+        var neg = -mean
+        var x = [Float](repeating: 0, count: a.count)
+        vDSP_vsadd(a, 1, &neg, &x, 1, vDSP_Length(a.count))
+        let n = x.count
+        let fi = min(n / 2, max(1, Int(fadeIn * Double(sr))))
+        for i in 0..<fi {
+            let g = 0.5 - 0.5 * cos(Double.pi * Double(i) / Double(fi))   // 0 → 1，平滑的曲線
+            x[i] *= Float(g)
+        }
+        let fo = min(n / 2, max(1, Int(fadeOut * Double(sr))))
+        for i in 0..<fo {
+            let g = 0.5 - 0.5 * cos(Double.pi * Double(i) / Double(fo))
+            x[n - 1 - i] *= Float(g)
+        }
+        return [Float](repeating: 0, count: max(0, Int(lead * Double(sr)))) + x
     }
 }

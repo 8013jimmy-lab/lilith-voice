@@ -240,7 +240,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// 打招呼的句子存起來，下次不用再換聲（換了聲音設定就重做）
     private func voice(_ text: String, cacheable: Bool) async throws -> URL {
         let s = Settings.shared
-        let key = "\(text)|\(s.pitch)|\(s.indexRate)|\(s.volume)|\(s.rate)"
+        let key = "v2|\(text)|\(s.pitch)|\(s.indexRate)|\(s.volume)|\(s.rate)"   // v2：頭尾加了淡入淡出，舊的招呼要重做
         var h: UInt64 = 0xcbf29ce484222325           // FNV-1a，每次開 App 都一樣
         for b in key.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
         let name = "greet-" + String(h, radix: 36) + ".wav"
