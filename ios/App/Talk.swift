@@ -97,15 +97,17 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 print("[Talk] 對話結束")
                 if typed != nil, !said.isEmpty { linger() }
                 if Wake.shared.wanted { Wake.shared.talkDone() }
-                else { try? AudioSess.use(.playback, mode: .spokenAudio, options: [.duckOthers], by: "Talk 結束") }
+                else { AudioSess.useSoon(.playback, mode: .spokenAudio, options: [.duckOthers], by: "Talk 結束") }
             }
         }
         print("[Talk] 對話開始\(typed != nil ? "（打字）" : "")")
-        // 一次只有一個在用麥克風：耳機待命先把引擎整個停掉，再由對話設音訊模式、開麥克風
+        // 一次只有一個在用麥克風：耳機待命先把引擎整個停掉，再由對話設音訊模式、開麥克風。
+        // 這些都在聲音執行緒上照順序做，放開手指那一下畫面不會卡
         Wake.shared.pause()
         watchInterruptions()
-        do { try AudioSess.use(.playAndRecord, options: Self.talkOptions, by: "Talk 開始") }
+        do { try await AudioSess.useOffMain(.playAndRecord, options: Self.talkOptions, by: "Talk 開始") }
         catch { note = "聲音開不起來：\(error.localizedDescription)" }
+        if Task.isCancelled || sessionID != id { return }
         // 打字問的：不打招呼、不開麥克風，問一次、念完就結束
         if let typed {
             _ = await answer(typed, id: id)
@@ -205,9 +207,16 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             if !greeting { spoken[text] = Date() }
             print("[Talk] 念：「\(text.prefix(30))」")
-            try AudioSess.use(.playAndRecord, options: Self.talkOptions, by: "Talk 念話")
-            let p = try AVAudioPlayer(contentsOf: url)
-            p.isMeteringEnabled = true
+            // 設模式、讀聲音檔都在聲音執行緒上做，主執行緒只負責按播放
+            try await AudioSess.useOffMain(.playAndRecord, options: Self.talkOptions, by: "Talk 念話")
+            let ref = try await AudioQ.run { () throws -> AudioRef<AVAudioPlayer> in
+                let p = try AVAudioPlayer(contentsOf: url)
+                p.isMeteringEnabled = true
+                p.prepareToPlay()
+                return AudioRef(p)
+            }
+            guard !Task.isCancelled, sessionID == id else { return }
+            let p = ref.value
             p.delegate = self
             player = p
             guard p.play() else { throw NSError(domain: "Vesper", code: 1, userInfo: [NSLocalizedDescriptionKey: "播放器沒有開始"]) }
@@ -326,54 +335,77 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return best.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// 開麥克風（已經開著就不動）。失敗最多再試兩次，每次都換新的引擎
+    /// 開麥克風（已經開著就不動）。失敗最多再試兩次，每次都換新的引擎。
+    /// 開引擎會讓執行緒停一下，所以真正開的那段在聲音執行緒上做，畫面不卡
     private func openMic() async -> Bool {
         if let e = mic, e.isRunning { return true }
         var last: Error?
+        let feed = self.feed
         for attempt in 0..<3 {
             if Task.isCancelled { return false }
             closeMic()
             if attempt > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(attempt) * 400_000_000)
-                try? AudioSess.use(.playAndRecord, options: Self.talkOptions, by: "Talk 重開麥克風")
+                try? await AudioSess.useOffMain(.playAndRecord, options: Self.talkOptions, by: "Talk 重開麥克風")
             }
-            let e = AVAudioEngine()
-            let input = e.inputNode
-            let fmt = input.outputFormat(forBus: 0)
-            // 格式是 0 Hz（硬體還沒切好）時裝上去 App 會直接關掉，一定要先檢查
-            guard Self.usable(input, fmt) else {
-                print("[Talk] 第 \(attempt + 1) 次：麥克風格式還沒好（\(fmt.sampleRate) Hz）")
-                continue
-            }
-            input.removeTap(onBus: 0)
-            Self.tap(input, fmt, feed)
-            e.prepare()
             do {
-                try e.start()
-                mic = e
-                print("[Talk] 麥克風開了（第 \(attempt + 1) 次，\(Int(fmt.sampleRate)) Hz）\(AudioSess.describe())")
+                guard let ref = try await AudioQ.run({ try Self.startMic(feed, attempt: attempt) }) else { continue }
+                // 等的這段時間對話被結束了：這個麥克風不要了
+                if Task.isCancelled {
+                    AudioQ.later { Self.stopEngine(ref.value) }
+                    return false
+                }
+                mic = ref.value
                 return true
             } catch {
                 last = error
-                input.removeTap(onBus: 0)
-                print("[Talk] 第 \(attempt + 1) 次麥克風打不開：\((error as NSError).code) \(error.localizedDescription)｜\(AudioSess.describe())")
             }
         }
         note = last.map { "麥克風打不開：\($0.localizedDescription)" } ?? "麥克風還沒準備好，再叫她一次試試"
         return false
     }
 
+    /// 在聲音執行緒上開一次麥克風。格式還沒好回傳 nil，打不開就丟錯
+    nonisolated private static func startMic(_ feed: MicFeed, attempt: Int) throws -> AudioRef<AVAudioEngine>? {
+        let e = AVAudioEngine()
+        let input = e.inputNode
+        let fmt = input.outputFormat(forBus: 0)
+        // 格式是 0 Hz（硬體還沒切好）時裝上去 App 會直接關掉，一定要先檢查
+        guard usable(input, fmt) else {
+            print("[Talk] 第 \(attempt + 1) 次：麥克風格式還沒好（\(fmt.sampleRate) Hz）")
+            return nil
+        }
+        input.removeTap(onBus: 0)
+        tap(input, fmt, feed)
+        e.prepare()
+        do {
+            try e.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            print("[Talk] 第 \(attempt + 1) 次麥克風打不開：\((error as NSError).code) \(error.localizedDescription)｜\(AudioSess.describe())")
+            throw error
+        }
+        print("[Talk] 麥克風開了（第 \(attempt + 1) 次，\(Int(fmt.sampleRate)) Hz）\(AudioSess.describe())")
+        return AudioRef(e)
+    }
+
+    nonisolated private static func stopEngine(_ e: AVAudioEngine) {
+        if e.isRunning { e.stop() }
+        e.inputNode.removeTap(onBus: 0)
+    }
+
+    /// 關麥克風：停引擎排到聲音執行緒上做（停引擎也會卡一下畫面）
     private func closeMic() {
         feed.set(nil)
         if let e = mic {
-            if e.isRunning { e.stop() }
-            e.inputNode.removeTap(onBus: 0)
+            let ref = AudioRef(e)
+            AudioQ.later { Self.stopEngine(ref.value) }
             print("[Talk] 麥克風關了")
         }
         mic = nil
     }
 
-    private static func usable(_ input: AVAudioInputNode, _ fmt: AVAudioFormat) -> Bool {
+    nonisolated private static func usable(_ input: AVAudioInputNode, _ fmt: AVAudioFormat) -> Bool {
         let hw = input.inputFormat(forBus: 0)
         return fmt.sampleRate > 0 && fmt.channelCount > 0 && hw.sampleRate == fmt.sampleRate && hw.channelCount > 0
     }
@@ -433,11 +465,53 @@ nonisolated final class MicFeed: @unchecked Sendable {
     }
 }
 
+/// 切音訊模式、開關聲音引擎都會讓主執行緒停一下（常常 0.1～0.5 秒，畫面就卡住）。
+/// 這些事都排到這條專用的聲音執行緒上一個接一個做，主執行緒只等結果、畫面照常動
+nonisolated enum AudioQ {
+    static let queue = DispatchQueue(label: "vesper.audio", qos: .userInitiated)
+
+    /// 在聲音執行緒上做完，把結果帶回來
+    static func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
+            queue.async { c.resume(with: Result(catching: work)) }
+        }
+    }
+
+    /// 排到聲音執行緒上做，不等
+    static func later(_ work: @escaping @Sendable () -> Void) {
+        queue.async(execute: work)
+    }
+}
+
+/// 把聲音引擎、播放器交給聲音執行緒用（同一時間只有一邊在碰它）
+nonisolated final class AudioRef<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
+}
+
 /// 所有改音訊模式的地方都走這裡：一樣的設定就不重設（重設會讓正在跑的引擎停掉），每一步都印 [Session]
 @MainActor
 enum AudioSess {
+    /// 在主執行緒上直接設（會卡一下畫面，只給不在意的地方用）
     static func use(_ cat: AVAudioSession.Category, mode: AVAudioSession.Mode = .default,
                     options: AVAudioSession.CategoryOptions, by who: String) throws {
+        try apply(cat, mode: mode, options: options, by: who)
+    }
+
+    /// 在聲音執行緒上設，等它設好（主執行緒不卡）
+    static func useOffMain(_ cat: AVAudioSession.Category, mode: AVAudioSession.Mode = .default,
+                           options: AVAudioSession.CategoryOptions, by who: String) async throws {
+        try await AudioQ.run { try apply(cat, mode: mode, options: options, by: who) }
+    }
+
+    /// 排到聲音執行緒上設，不等
+    static func useSoon(_ cat: AVAudioSession.Category, mode: AVAudioSession.Mode = .default,
+                        options: AVAudioSession.CategoryOptions, by who: String) {
+        AudioQ.later { try? apply(cat, mode: mode, options: options, by: who) }
+    }
+
+    nonisolated static func apply(_ cat: AVAudioSession.Category, mode: AVAudioSession.Mode,
+                                  options: AVAudioSession.CategoryOptions, by who: String) throws {
         let s = AVAudioSession.sharedInstance()
         if s.category != cat || s.mode != mode || s.categoryOptions != options {
             do {
@@ -455,14 +529,14 @@ enum AudioSess {
     }
 
     /// 目前的模式和聲音走哪裡（印 log 用）
-    static func describe() -> String {
+    nonisolated static func describe() -> String {
         let s = AVAudioSession.sharedInstance()
         let ins = s.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ",")
         let outs = s.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
         return "［\(name(s.category)) 選項 \(s.categoryOptions.rawValue)、輸入 \(ins.isEmpty ? "無" : ins)、輸出 \(outs)、\(Int(s.sampleRate)) Hz］"
     }
 
-    private static func name(_ c: AVAudioSession.Category) -> String {
+    nonisolated private static func name(_ c: AVAudioSession.Category) -> String {
         c.rawValue.replacingOccurrences(of: "AVAudioSessionCategory", with: "")
     }
 }

@@ -19,6 +19,8 @@ final class Ambience: ObservableObject {
     private var state: AmbState?
     private var bgmFile: AVAudioFile?
     private var built = false, running = false, wanted = false
+    /// 引擎正在聲音執行緒上開（開引擎會卡畫面，所以不在主執行緒上開）
+    private var starting = false
     /// 引擎開不起來時，下次再試的時間（不要每秒都在主執行緒上重試，會卡畫面）
     private var retryAt = Date.distantPast
     /// 天氣聲和音樂都是 0：引擎先停著省電，有聲音再開
@@ -109,18 +111,43 @@ final class Ambience: ObservableObject {
 
     private func run() {
         defer { refreshStatus() }
-        guard wanted, built, state != nil, !idle else { return }
+        guard wanted, built, state != nil, !idle, !starting else { return }
         if running && engine.isRunning { return }
-        do { try AVAudioSession.sharedInstance().setActive(true) } catch { lastError = "啟用聲音：\(error.localizedDescription)" }
-        engine.prepare()
-        do { try engine.start() } catch {
-            lastError = "引擎：\(error.localizedDescription)"
-            print("[Session] 背景聲音引擎開不起來：\((error as NSError).code)｜\(AudioSess.describe())")
-            running = false
-            retryAt = Date().addingTimeInterval(5)
-            print("[Vesper] 背景聲音開不起來，5 秒後再試：\(error.localizedDescription)")
-            return
+        // 她開始說話、聽你講時會換聲音模式，系統停掉這個引擎、這裡馬上重開。
+        // 開引擎會讓執行緒停一下，放在聲音執行緒上開，放開手指那一下畫面才不會卡
+        starting = true
+        let ref = AudioRef(engine)
+        Task { @MainActor in
+            do {
+                try await AudioQ.run {
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    ref.value.prepare()
+                    try ref.value.start()
+                }
+            } catch {
+                starting = false
+                lastError = "引擎：\(error.localizedDescription)"
+                print("[Session] 背景聲音引擎開不起來：\((error as NSError).code)｜\(AudioSess.describe())")
+                running = false
+                retryAt = Date().addingTimeInterval(5)
+                print("[Vesper] 背景聲音開不起來，5 秒後再試：\(error.localizedDescription)")
+                refreshStatus()
+                return
+            }
+            starting = false
+            // 開的這段時間被關掉了（離開畫面、聲音都調成 0）：再停回去
+            guard wanted, !idle else {
+                AudioQ.later { ref.value.pause() }
+                refreshStatus()
+                return
+            }
+            started()
+            refreshStatus()
         }
+    }
+
+    /// 引擎開好了：接著放音樂
+    private func started() {
         retryAt = .distantPast
         lastError = ""
         running = true

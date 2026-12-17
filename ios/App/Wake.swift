@@ -109,7 +109,8 @@ final class Wake: ObservableObject {
     func pause() {
         guard wanted else { return }
         paused = true
-        stopEngine()
+        // 放開手指就會叫到這裡：停引擎排到聲音執行緒上做，畫面才不會卡一下
+        stopEngine(offMain: true)
         status = "對話中"
         print("[Wake] 讓給對話")
     }
@@ -205,10 +206,15 @@ final class Wake: ObservableObject {
         status = parts.joined(separator: "、")
     }
 
-    private func stopEngine() {
+    private func stopEngine(offMain: Bool = false) {
         if let e = engine {
-            if e.isRunning { e.stop() }
-            if tapped { e.inputNode.removeTap(onBus: 0) }
+            let ref = AudioRef(e)
+            let hadTap = tapped
+            let work: @Sendable () -> Void = {
+                if ref.value.isRunning { ref.value.stop() }
+                if hadTap { ref.value.inputNode.removeTap(onBus: 0) }
+            }
+            if offMain { AudioQ.later(work) } else { work() }
             print("[Wake] 引擎停了")
         }
         tapped = false
