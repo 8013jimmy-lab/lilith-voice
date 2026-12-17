@@ -31,6 +31,8 @@ final class Wake: ObservableObject {
     private var commandsOn = false
     private var watchdog: Timer?
     private var quietUntil = Date.distantPast
+    private var lastPress = Date.distantPast
+    private var foregroundAt = Date.distantPast
 
     // MARK: 開關
 
@@ -41,6 +43,7 @@ final class Wake: ObservableObject {
 
     /// 回到前景：之前被別的 App 打斷的話，這時候再接回來
     func foreground() {
+        foregroundAt = Date()
         interrupted = false
         apply()
     }
@@ -126,7 +129,16 @@ final class Wake: ObservableObject {
 
     // MARK: 叫她
 
-    private func pressed() {
+    /// 按一下耳機。系統有時一次送兩個（toggle 加 play），或解鎖、換路線時自己送一個，
+    /// 所以 1 秒內只算一次、回到前景 2 秒內的不算
+    private func pressed(_ name: String) {
+        let now = Date()
+        guard now.timeIntervalSince(lastPress) > 1, now.timeIntervalSince(foregroundAt) > 2 else {
+            print("[Wake] 耳機指令 \(name) 忽略（太接近上一次或剛回到前景）")
+            return
+        }
+        lastPress = now
+        print("[Wake] 耳機指令 \(name)：\(Talk.shared.active ? "結束對話" : "開始對話")")
         if Talk.shared.active { Talk.shared.stop() } else { Talk.shared.begin() }
     }
 
@@ -234,8 +246,9 @@ final class Wake: ObservableObject {
         if on && !commandsOn {
             for cmd in cmds {
                 cmd.isEnabled = true
+                let name = cmd === c.playCommand ? "play" : (cmd === c.pauseCommand ? "pause" : "toggle")
                 _ = cmd.addTarget { _ in
-                    Task { @MainActor in Wake.shared.pressed() }
+                    Task { @MainActor in Wake.shared.pressed(name) }
                     return .success
                 }
             }

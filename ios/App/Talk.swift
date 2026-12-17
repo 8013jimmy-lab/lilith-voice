@@ -33,6 +33,9 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var recTask: SFSpeechRecognitionTask?
     private var lBest = "", lLast = Date(), lFinal = false
     private var interruptObs: NSObjectProtocol?
+    /// 最近念過的句子（文字 → 什麼時候念的）。同一句 10 分鐘內不會再念第二次，
+    /// 不管是什麼原因又走到念的地方（例如 App 從背景回來）
+    private var spoken: [String: Date] = [:]
 
     private let greetings = ["Mm, I'm here.", "I'm right here.", "You called me?", "Hm? I'm here.", "Here I am."]
 
@@ -84,7 +87,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let line = greetings.randomElement()!
         phase = .greeting
         said = line
-        await say(line, cacheable: true)
+        await say(line, cacheable: true, id: id)
         // 最多來回 6 次；你一陣子沒說話就結束
         for round in 0..<6 {
             if Task.isCancelled { return }
@@ -103,7 +106,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     if let s = r.say { reply = s }
                 }
                 said = reply
-                if !reply.isEmpty { await say(reply, cacheable: false) }
+                if !reply.isEmpty { await say(reply, cacheable: false, id: id) }
                 await act(json)
             } catch {
                 note = error.localizedDescription
@@ -128,10 +131,25 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     // MARK: 她說話
 
-    private func say(_ text: String, cacheable: Bool) async {
-        phase = phase == .greeting ? .greeting : .speaking
+    /// 念一句。只有還是同一段對話、沒被取消、而且最近沒念過，才會真的出聲
+    private func say(_ text: String, cacheable: Bool, id: UUID) async {
+        let greeting = phase == .greeting
+        phase = greeting ? .greeting : .speaking
+        let now = Date()
+        spoken = spoken.filter { now.timeIntervalSince($0.value) < 600 }
+        if !greeting, spoken[text] != nil {
+            print("[Talk] 不念：這句剛念過「\(text.prefix(30))」")
+            return
+        }
         do {
             let url = try await voice(text, cacheable: cacheable)
+            // 換聲音要幾秒：這段時間對話被取消、或已經換成新的一段，就不要再念舊的
+            guard !Task.isCancelled, sessionID == id else {
+                print("[Talk] 不念：對話已經結束「\(text.prefix(30))」")
+                return
+            }
+            if !greeting { spoken[text] = Date() }
+            print("[Talk] 念：「\(text.prefix(30))」")
             try AudioSess.use(.playAndRecord, options: Self.talkOptions, by: "Talk 念話")
             let p = try AVAudioPlayer(contentsOf: url)
             p.isMeteringEnabled = true
