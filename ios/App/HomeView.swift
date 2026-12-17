@@ -388,27 +388,68 @@ struct HomeView: View {
     }
 }
 
-/// 對話字幕（主畫面和戶外場景共用）
+/// 對話字幕（主畫面和戶外場景共用）。右下角的鍵盤可以打字給她，不用開口
 struct TalkSubtitles: View {
     @ObservedObject var talk: Talk
+    @State private var typing = false
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    /// 她在想、在講的時候先不能送（正在聽你說話時可以，打的字會當作你說的那句）
+    private var canSend: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!talk.active || talk.phase == .listening)
+    }
 
     var body: some View {
         VStack(spacing: 8) {
-            if talk.active || !talk.note.isEmpty {
+            if talk.active || talk.lingering || !talk.note.isEmpty {
                 if !talk.heard.isEmpty {
                     Text(talk.heard).font(.callout).foregroundStyle(.white.opacity(0.7))
                 }
                 if talk.phase == .listening && talk.heard.isEmpty {
-                    Text("我在聽…").font(.callout).foregroundStyle(.white.opacity(0.55))
+                    Text(typing ? "我在聽…（也可以打字）" : "我在聽…").font(.callout).foregroundStyle(.white.opacity(0.55))
                 }
                 if talk.phase == .thinking {
                     Text("嗯…").font(.callout).foregroundStyle(.white.opacity(0.55))
                 }
-                if !talk.said.isEmpty && (talk.phase == .speaking || talk.phase == .greeting || talk.phase == .listening) {
+                if !talk.said.isEmpty && (talk.phase == .speaking || talk.phase == .greeting || talk.phase == .listening || talk.lingering) {
                     Text(talk.said).font(.body).foregroundStyle(.white)
+                    if !talk.zh.isEmpty {
+                        Text(talk.zh).font(.callout).foregroundStyle(.white.opacity(0.8))
+                    }
                 }
                 if !talk.note.isEmpty {
                     Text(talk.note).font(.footnote).foregroundStyle(.orange)
+                }
+            }
+            if typing {
+                HStack(spacing: 8) {
+                    TextField("跟她說…", text: $draft)
+                        .focused($focused)
+                        .submitLabel(.send)
+                        .onSubmit(send)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 16))
+                        .foregroundStyle(.white)
+                    Button(action: send) {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
+                    }
+                    .disabled(!canSend)
+                    .foregroundStyle(.white.opacity(canSend ? 0.95 : 0.35))
+                    Button { typing = false; focused = false } label: {
+                        Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 18))
+                    }
+                    .foregroundStyle(.white.opacity(0.6))
+                }
+                .shadow(radius: 0)
+            } else {
+                HStack {
+                    Spacer()
+                    Button { typing = true; focused = true } label: {
+                        Image(systemName: "keyboard").font(.system(size: 16))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .padding(10).contentShape(Rectangle())
+                    }
                 }
             }
         }
@@ -416,6 +457,11 @@ struct TalkSubtitles: View {
         .shadow(color: .black.opacity(0.8), radius: 4)
         .padding(.horizontal, 28)
         .animation(.easeInOut(duration: 0.3), value: talk.phase)
+    }
+
+    private func send() {
+        guard canSend, talk.send(draft) else { return }
+        draft = ""
     }
 }
 

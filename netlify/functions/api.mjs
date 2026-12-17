@@ -815,6 +815,20 @@ ${didRule}`;
   return msg;
 }
 
+// ===== 字幕翻譯：她講英文時，給 App 字幕和捷徑「顯示結果」看的繁體中文 =====
+// 她的話本來就是中文就回空字串
+async function translateZh(text) {
+  const t = String(text || "").trim().slice(0, 2000);
+  if (!t) return "";
+  const han = (t.match(/[\u4e00-\u9fff]/g) || []).length;
+  const latin = (t.match(/[A-Za-z]/g) || []).length;
+  if (han >= latin) return "";
+  const sys = "把使用者給的英文翻成自然的台灣繁體中文口語，語氣照原文（溫柔、隨口）。只回翻譯本身，不要解釋、不要加引號、不要保留英文原文。";
+  const ask = [{ role: "user", parts: [{ text: t }] }];
+  const out = useClaude() ? await claude(sys, ask, 400, { timeout: 8000 }) : await gemini(sys, ask, 400, { timeout: 8000 });
+  return out.replace(/^["「『]|["」』]$/g, "").trim();
+}
+
 // ===== 遊戲：黑潮撤離 =====
 // POST /game  header x-game-key: GAME_KEY   body { event, detail?, status? }
 // 回傳 { text, voice: { url, key } | null }
@@ -957,6 +971,13 @@ export default async (req) => {
         await store().setJSON("voice", voice);
         return json(voice);
       }
+    }
+
+    // POST { text } 或 GET ?text=…：回 { zh }（她的話是中文時 zh 是空的）
+    if (route === "translate") {
+      const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+      const text = req.method === "POST" ? body.text : url.searchParams.get("text");
+      return json({ zh: await translateZh(text) });
     }
 
     if (route === "chat") {

@@ -46,6 +46,31 @@ enum ScreenWatch {
         }
     }
 
+    /// 她的話翻成繁體中文給字幕看（設定裡關掉、她講中文、沒網路或超過 6 秒都回空字串）
+    static func translate(_ text: String) async -> String {
+        let s = Settings.shared
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard s.subZh, !t.isEmpty, !BaseVoice.isChinese(t), !s.password.isEmpty,
+              let url = URL(string: s.siteURL.trimmingCharacters(in: .whitespaces) + "/api/translate") else { return "" }
+        var req = URLRequest(url: url, timeoutInterval: 6)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.setValue(s.password, forHTTPHeaderField: "x-password")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["text": t])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            print("[翻譯] 沒拿到翻譯")
+            return ""
+        }
+        return (json["zh"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 捷徑「顯示結果」用：英文下面接一行中文
+    nonisolated static func withZh(_ text: String, _ zh: String) -> String {
+        zh.isEmpty ? text : text + "\n" + zh
+    }
+
     /// 帶著最近的畫面問 Vesper；回傳 /api/chat 的整份 JSON
     static func ask(_ text: String, ctx: String = "") async throws -> [String: Any] {
         let s = Settings.shared
@@ -97,7 +122,7 @@ private final class OnceBox: @unchecked Sendable {
 }
 
 /// 捷徑動作：把他說的話連同螢幕畫面送給 Vesper，她看完回話（先直接播她的聲音，播不出來才用一則通知念）。
-/// 回傳她的話，捷徑接「顯示結果」就是字幕對話框。
+/// 回傳她的話（設定開著、她講英文時，下面多一行中文翻譯），捷徑接「顯示結果」就是字幕對話框。
 struct WatchAskIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Vesper 看著回答"
     static let description = IntentDescription("把你說的話和螢幕廣播最近的畫面一起給 Vesper，她看完回你。沒有在廣播時就跟平常一樣聊天。")
@@ -149,6 +174,8 @@ struct WatchAskIntent: AudioPlaybackIntent {
             do { try await ReelMouse.shared.send(ReelSwipeIntent.normalize(cmd)) }
             catch { json["swipeError"] = error.localizedDescription }
         }
+        // 中文翻譯跟換聲、念同時跑
+        let zhTask = Task { await ScreenWatch.translate(reply) }
         if speak, !reply.isEmpty {
             let ts = Date()
             let active = await MainActor.run { UIApplication.shared.applicationState == .active }
@@ -158,12 +185,14 @@ struct WatchAskIntent: AudioPlaybackIntent {
             SpeedLog.add("看著回答・念", start: ts, "\(r.timing)・\(how) \(SpeedLog.secs(tp)) 秒")
             if waitUntilDone { try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000)) }
         }
+        let zh = await zhTask.value
+        if !zh.isEmpty { json["zh"] = zh }
         if fullJSON {
             // 給捷徑分支用：action（例如 swipe）、command、links…都在裡面
             let data = try JSONSerialization.data(withJSONObject: json)
             return .result(value: String(data: data, encoding: .utf8) ?? "{}")
         }
-        return .result(value: reply)
+        return .result(value: ScreenWatch.withZh(reply, zh))
     }
 }
 

@@ -114,7 +114,8 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
 }
 
 /// 「Vesper 通知念」：先直接播她的聲音；背景播不出來（例如別的 App 占著聲音）才改用「一則」通知的音效念。
-/// 不再一句一則跳通知當字幕：字幕請在捷徑裡接「顯示結果」，用這個動作回傳的文字（就是 Siri 那個對話框）。
+/// 不再一句一則跳通知當字幕：字幕請在捷徑裡接「顯示結果」，用這個動作回傳的文字（就是 Siri 那個對話框）；
+/// 設定開著、她講英文時，回傳的文字下面多一行中文翻譯。
 /// 限制：改用通知念的時候，靜音模式沒聲音、音量跟著鈴聲音量。
 struct NotifySpeakIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Vesper 通知念"
@@ -137,6 +138,8 @@ struct NotifySpeakIntent: AudioPlaybackIntent {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw VoiceError.badOutput("捷徑給的文字是空的（「文字」欄選錯變數了嗎？）") }
         let t0 = Date()
+        // 中文翻譯跟換聲、念同時跑
+        let zhTask = Task { await ScreenWatch.translate(clean) }
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         let r = try await Isla.shared.speak(clean, background: !active)
         let tp = Date()
@@ -146,7 +149,8 @@ struct NotifySpeakIntent: AudioPlaybackIntent {
         if waitUntilDone {
             try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000))
         }
-        return .result(value: clean)
+        let zh = await zhTask.value
+        return .result(value: ScreenWatch.withZh(clean, zh))
     }
 }
 

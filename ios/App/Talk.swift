@@ -14,6 +14,9 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var phase: Phase = .idle
     @Published var heard = ""        // 你說的話（邊聽邊出字）
     @Published var said = ""         // 她說的話
+    @Published var zh = ""           // 她那句的中文翻譯（設定開著、她講英文才有）
+    /// 打字問的對話念完後，字幕再留一下（不然一念完就消失，來不及看）
+    @Published var lingering = false
     @Published var level: Double = 0 // 她說話的音量 0～1，給光用
     @Published var note = ""         // 權限、錯誤之類的提示
     /// 整段對話結束的時間（金星等一下就飛回去）
@@ -43,10 +46,31 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func begin() {
         stop()
         endedAt = nil
-        heard = ""; said = ""; note = ""
+        heard = ""; said = ""; zh = ""; note = ""; lingering = false
         let id = UUID()
         sessionID = id
         session = Task { await run(id) }
+    }
+
+    /// 字幕打字送出。正在聽你說話：當作你說的這句；沒在對話：問她一次、念出回答，不開麥克風。
+    /// 她在想、在講的時候先不收（回傳 false）
+    @discardableResult
+    func send(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        if phase == .listening, sessionID != nil {
+            print("[Talk] 打字：\(t)")
+            heard = t; lBest = t; lFinal = true
+            return true
+        }
+        guard !active else { return false }
+        stop()
+        endedAt = nil
+        heard = t; said = ""; zh = ""; note = ""; lingering = false
+        let id = UUID()
+        sessionID = id
+        session = Task { await run(id, typed: t) }
+        return true
     }
 
     func stop() {
@@ -59,7 +83,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         Wake.shared.talkDone()
     }
 
-    private func run(_ id: UUID) async {
+    private func run(_ id: UUID, typed: String? = nil) async {
         defer {
             if sessionID == id {
                 phase = .idle
@@ -71,16 +95,22 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 stopListening()
                 player?.stop(); player = nil
                 print("[Talk] 對話結束")
+                if typed != nil, !said.isEmpty { linger() }
                 if Wake.shared.wanted { Wake.shared.talkDone() }
                 else { try? AudioSess.use(.playback, mode: .spokenAudio, options: [.duckOthers], by: "Talk 結束") }
             }
         }
-        print("[Talk] 對話開始")
+        print("[Talk] 對話開始\(typed != nil ? "（打字）" : "")")
         // 一次只有一個在用麥克風：耳機待命先把引擎整個停掉，再由對話設音訊模式、開麥克風
         Wake.shared.pause()
         watchInterruptions()
         do { try AudioSess.use(.playAndRecord, options: Self.talkOptions, by: "Talk 開始") }
         catch { note = "聲音開不起來：\(error.localizedDescription)" }
+        // 打字問的：不打招呼、不開麥克風，問一次、念完就結束
+        if let typed {
+            _ = await answer(typed, id: id)
+            return
+        }
         // 鎖定螢幕時要靠開著的麥克風讓 App 不被暫停，所以一開始就開（打招呼的時候收到的聲音丟掉）
         if await askPermissions() { _ = await openMic() }
         Isla.shared.preloadSoon(background: false)
@@ -95,23 +125,47 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
             heard = ""
             guard let text = await listen(firstWait: round == 0 ? 8 : 6), !text.isEmpty else { return }
             if Task.isCancelled { return }
-            phase = .thinking
-            Isla.shared.preloadSoon(background: false)
-            do {
-                let json = try await ScreenWatch.ask(text)
-                var reply = (json["text"] as? String) ?? ""
-                // 鬧鐘、提醒、行事曆先真的做，做不成就改口，不能嘴上說好
-                if let r = await PhoneActions.run(json, reply: reply) {
-                    note = r.note
-                    if let s = r.say { reply = s }
-                }
-                said = reply
-                if !reply.isEmpty { await say(reply, cacheable: false, id: id) }
-                await act(json)
-            } catch {
-                note = error.localizedDescription
-                return
+            guard await answer(text, id: id) else { return }
+        }
+    }
+
+    /// 問她、念出回答、做她要做的事。出錯回傳 false
+    private func answer(_ text: String, id: UUID) async -> Bool {
+        phase = .thinking
+        Isla.shared.preloadSoon(background: false)
+        do {
+            let json = try await ScreenWatch.ask(text)
+            var reply = (json["text"] as? String) ?? ""
+            // 鬧鐘、提醒、行事曆先真的做，做不成就改口，不能嘴上說好
+            if let r = await PhoneActions.run(json, reply: reply) {
+                note = r.note
+                if let s = r.say { reply = s }
             }
+            said = reply
+            zh = ""
+            if !reply.isEmpty {
+                // 翻譯和換聲同時跑，不拖慢她開口
+                Task { [reply] in
+                    let z = await ScreenWatch.translate(reply)
+                    if self.said == reply { self.zh = z }
+                }
+                await say(reply, cacheable: false, id: id)
+            }
+            await act(json)
+            return true
+        } catch {
+            note = error.localizedDescription
+            return false
+        }
+    }
+
+    /// 字幕多留 12 秒；期間開始新的對話就不管它
+    private func linger() {
+        lingering = true
+        let shown = said
+        Task {
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            if self.said == shown, !self.active { self.lingering = false }
         }
     }
 
@@ -135,6 +189,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func say(_ text: String, cacheable: Bool, id: UUID) async {
         let greeting = phase == .greeting
         phase = greeting ? .greeting : .speaking
+        if greeting { zh = "" }
         let now = Date()
         spoken = spoken.filter { now.timeIntervalSince($0.value) < 600 }
         if !greeting, spoken[text] != nil {

@@ -113,6 +113,11 @@ final class Settings: @unchecked Sendable {
         get { d.bool(forKey: "useANE") }
         set { d.set(newValue, forKey: "useANE") }
     }
+    /// 她講英文時，字幕下面加中文翻譯（App 字幕和捷徑回傳的文字都是）
+    var subZh: Bool {
+        get { d.object(forKey: "subZh") as? Bool ?? true }
+        set { d.set(newValue, forKey: "subZh") }
+    }
     var rate: Int {
         get { d.object(forKey: "rate") as? Int ?? -5 }
         set { d.set(newValue, forKey: "rate") }
