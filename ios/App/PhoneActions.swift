@@ -9,6 +9,7 @@ import EventKit
 import Foundation
 import SwiftUI
 
+@available(iOS 26.0, *)
 nonisolated struct VesperAlarmMeta: AlarmMetadata {}
 
 enum PhoneActions {
@@ -38,6 +39,9 @@ enum PhoneActions {
             do {
                 switch type {
                 case "alarm":
+                    guard #available(iOS 26.0, *) else {
+                        throw Fail(why: zh ? "鬧鐘要 iOS 26 以上才能設" : "Alarms need iOS 26 or newer")
+                    }
                     let d = try await alarm(when: when, title: title)
                     oks.append("⏰ 鬧鐘 \(clock(d)) 設好了")
                 case "reminder":
@@ -68,6 +72,7 @@ enum PhoneActions {
 
     // MARK: 鬧鐘
 
+    @available(iOS 26.0, *)
     nonisolated static func alarm(when: String, title: String) async throws -> Date {
         guard Bundle.main.object(forInfoDictionaryKey: "NSAlarmKitUsageDescription") != nil else {
             throw Fail(why: "App 的 Info 還沒加 NSAlarmKitUsageDescription，不能設鬧鐘")
