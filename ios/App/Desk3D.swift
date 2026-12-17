@@ -56,6 +56,7 @@ struct Desk3DView: UIViewRepresentable {
     static func dismantleUIView(_ v: SCNView, coordinator: Desk3DController) { coordinator.teardown() }
 }
 
+@MainActor
 final class Desk3DController: NSObject {
     var open: (Toy) -> Void = { _ in }
 
