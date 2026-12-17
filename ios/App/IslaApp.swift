@@ -11,6 +11,9 @@ struct IslaApp: App {
         // App 開著的時候，通知也只放聲音、不跳橫幅
         UNUserNotificationCenter.current().delegate = NotifyDelegate.shared
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        // 手機一解鎖（App 在背景待命也收得到）：把念完的字幕通知收掉，不讓它們整串重跳
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+                                               object: nil, queue: .main) { _ in MainActor.assumeIsolated { NotifySound.clearOld("解鎖") } }
     }
 
     var body: some Scene {
@@ -241,9 +244,9 @@ final class NotifyDelegate: NSObject, UNUserNotificationCenterDelegate, @uncheck
     static let shared = NotifyDelegate()
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        // 她念的字幕通知：超過 5 秒的舊通知（例如解鎖、回到 App 時才送到）不要再出聲，免得把講過的話再念一次
+        // 她念的字幕通知：晚到超過 5 秒的（例如專注模式擋著、解鎖或回到 App 才送到）不要再出聲，免得把講過的話再念一次
         let voice = notification.request.content.threadIdentifier == "isla-voice"
-        if voice, Date().timeIntervalSince(notification.date) > 5 {
+        if voice, NotifySound.isLate(notification) {
             print("[Notify] 舊的字幕通知不出聲：\(notification.request.content.body.prefix(30))")
             completionHandler([])
             return

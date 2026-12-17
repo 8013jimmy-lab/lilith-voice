@@ -209,6 +209,8 @@ enum NotifySound {
         }
         events.sort { $0.t < $1.t }
 
+        // 記下每則「本來該跳出來」和「整段念完」的時間：晚到的（例如專注模式擋著、解鎖才送）就知道是舊的
+        let now = Date().timeIntervalSince1970
         for (n, ev) in events.enumerated() {
             let idx = times.lastIndex(where: { $0 <= ev.t + 0.05 }) ?? 0
             let content = UNMutableNotificationContent()
@@ -216,6 +218,7 @@ enum NotifySound {
             content.body = lines[idx]
             if let s = ev.sound { content.sound = UNNotificationSound(named: UNNotificationSoundName(s)) }
             content.threadIdentifier = "isla-voice"
+            content.userInfo = ["at": now + ev.t, "end": now + total]
             let trigger: UNNotificationTrigger? = ev.t > 0.05 ? UNTimeIntervalNotificationTrigger(timeInterval: ev.t, repeats: false) : nil
             try await center.add(UNNotificationRequest(identifier: "isla-\(stamp)-e\(n)", content: content, trigger: trigger))
         }
@@ -223,16 +226,38 @@ enum NotifySound {
         return total
     }
 
-    /// 回到 App 時：把念完很久的字幕通知收掉（留 1 分鐘內的，免得還在念的被收掉）
-    static func clearOld() {
+    /// 回到 App、或手機解鎖時：念完的字幕通知全部收掉，該跳卻還沒跳的舊通知也取消，
+    /// 免得專注模式擋下來的字幕一解鎖就整串跳出來、再念一遍
+    static func clearOld(_ why: String = "回到 App") {
         let center = UNUserNotificationCenter.current()
+        let now = Date().timeIntervalSince1970
         center.getDeliveredNotifications { list in
-            let old = list.filter { $0.request.content.threadIdentifier == "isla-voice" && Date().timeIntervalSince($0.date) > 60 }
+            let old = list.filter {
+                guard $0.request.content.threadIdentifier == "isla-voice" else { return false }
+                let end = $0.request.content.userInfo["end"] as? Double ?? ($0.date.timeIntervalSince1970 + 60)
+                return now > end + 2
+            }
             if !old.isEmpty {
-                print("[Notify] 收掉 \(old.count) 則舊字幕通知")
+                print("[Notify] \(why)：收掉 \(old.count) 則念完的字幕通知")
                 center.removeDeliveredNotifications(withIdentifiers: old.map { $0.request.identifier })
             }
         }
+        center.getPendingNotificationRequests { list in
+            let stale = list.filter {
+                guard $0.content.threadIdentifier == "isla-voice", let at = $0.content.userInfo["at"] as? Double else { return false }
+                return now > at + 5
+            }
+            if !stale.isEmpty {
+                print("[Notify] \(why)：取消 \(stale.count) 則過時的字幕通知")
+                center.removePendingNotificationRequests(withIdentifiers: stale.map { $0.identifier })
+            }
+        }
+    }
+
+    /// 這則字幕通知是不是晚到的（比本來該跳的時間晚超過 5 秒）
+    static func isLate(_ n: UNNotification) -> Bool {
+        let at = n.request.content.userInfo["at"] as? Double ?? n.date.timeIntervalSince1970
+        return Date().timeIntervalSince1970 - at > 5
     }
 
     /// 每條字幕最少停幾秒（太短 iOS 會排隊，字幕越來越慢）
