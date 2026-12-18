@@ -431,21 +431,13 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
             note = "Info 要加「Privacy - Microphone Usage Description」和「Privacy - Speech Recognition Usage Description」，她才聽得到你"
             return false
         }
-        let speech = await Self.speechAuthorized()
+        let speech = await Wake.speechAuthorized()
         let mic = await AVAudioApplication.requestRecordPermission()
         if !speech || !mic {
             note = "要在設定 → Vesper 打開麥克風和語音辨識，她才聽得到你"
             return false
         }
         return true
-    }
-
-    // 系統在別的執行緒回呼，不能綁在主執行緒
-    nonisolated private static func speechAuthorized() async -> Bool {
-        if SFSpeechRecognizer.authorizationStatus() == .authorized { return true }
-        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            SFSpeechRecognizer.requestAuthorization { @Sendable status in c.resume(returning: status == .authorized) }
-        }
     }
 
     /// 開麥克風辨識（台灣中文）。講完停 1.3 秒就送出；一開始 firstWait 秒都沒聲音就回 nil

@@ -62,7 +62,8 @@ final class Wake: ObservableObject {
         return speech && mic
     }
 
-    nonisolated private static func speechAuthorized() async -> Bool {
+    /// 語音辨識權限（App 裡聊天也用這個）。系統在別的執行緒回呼，不能綁在主執行緒
+    nonisolated static func speechAuthorized() async -> Bool {
         if SFSpeechRecognizer.authorizationStatus() == .authorized { return true }
         return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             SFSpeechRecognizer.requestAuthorization { @Sendable s in c.resume(returning: s == .authorized) }

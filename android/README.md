@@ -85,15 +85,13 @@ ColorOS 很愛殺背景 App：
 4. 重新裝到 iPhone。App 畫面多了「滑 Reels（舊 OPPO）」，第一次按會問藍牙權限，按允許。
 5. 捷徑裡多了動作「**Vesper 滑 Reels**」（輸入 next / prev），可以直接放進你的捷徑。
 
-## 7. 讓 Vesper 聽懂「下一支」（還沒做，等你決定）
+## 7. 讓 Vesper 聽懂「下一支」
 
-`api-swipe.patch` 是 `netlify/functions/api.mjs` 要加的「swipe」工具（她回 `action: "swipe"`、`command: "next"/"prev"`）。
-改 api.mjs 會觸發 Netlify 部署（15 點），所以先放這裡。要的話在 repo 根目錄 `git apply android/api-swipe.patch`。
-套用後，對話捷徑在拿到回覆後加：「如果 action 是 swipe → Vesper 滑 Reels（動作＝command）」。
+伺服器已經有 swipe 工具（next / prev / throw / tap / ok / close），她會回 `action: "swipe"`。
 
 想更快：在送去 Vesper 之前，捷徑先判斷聽寫文字「是 下一支／下一個」就直接跑「Vesper 滑 Reels」，不用等她想，幾乎馬上滑。這一步只改捷徑、不用部署。
 
 ## 8. 寶可夢丟球（`throw`）
 - OPPO App 有「🎯 丟球（寶可夢）」按鈕和 4 個丟球參數；12/15 實測預設值第一次就丟進去。
 - iOS 的「Vesper 滑 Reels」動作也接受 `throw`。
-- 伺服器：`android/api-throw.patch` 在 swipe 工具加上 `throw`（丟球、幫我抓）。等 12/20 App 裝好、跟螢幕廣播一起部署：在 main 上 `git apply android/api-throw.patch`。
+- 伺服器的 swipe 工具已經有 `throw`（丟球、幫我抓）。
