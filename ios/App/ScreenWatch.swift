@@ -308,23 +308,26 @@ final class ShortcutSpeaker {
         return nil
     }
 
-    /// 直接播；要不到聲音就每 0.3 秒再試，最多約 3 秒
+    /// 直接播；要不到聲音就每 0.3 秒再試。
+    /// 第一句最多等到開始後 12 秒：用 Siri 叫她時，Siri 會先把 App 的聲音（包括耳機待命）打斷，
+    /// 要等 Siri 放開，背景才准開始播；有時候 Siri 很晚才放。之後的句子最多等約 3 秒
     private func playRetrying(_ url: URL) async throws {
-        var last: Error?
-        for attempt in 0..<11 {
+        let until = firstAt == nil ? max(Date().addingTimeInterval(3.3), t0.addingTimeInterval(12)) : Date().addingTimeInterval(3.3)
+        var attempt = 0
+        while true {
             do { try IslaPlayer.shared.play(url); return }
             catch {
-                last = error
-                if attempt == 0 {
+                if attempt == 0 && playErr.isEmpty {
                     playErr = error is VoiceError
                         ? error.localizedDescription.replacingOccurrences(of: "模型輸出不對：", with: "")
                         : IslaPlayer.code(error)
                 }
-                retries = attempt + 1
+                attempt += 1
+                retries += 1
+                if Date() >= until { throw error }
                 try? await Task.sleep(nanoseconds: 300_000_000)
             }
         }
-        throw last ?? VoiceError.badOutput("播放失敗")
     }
 
     private func run() async {
@@ -394,7 +397,10 @@ final class ShortcutSpeaker {
         let err = playErr.isEmpty ? "" : "・播放錯誤 \(playErr) 重試 \(retries) 次"
         let tm = firstTiming.map { "・第一段 \($0)" } ?? ""
         let early = returnedEarly ? "・話長，捷徑先回" : ""
-        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? (firstAt == nil ? "直接播失敗，改一次念" : "中途播不出來，剩下的再直接播") : "直接播")\(first)\(sess)\(err)\(tm)\(early)")
+        let ints = IslaPlayer.shared.interrupts.filter { $0.1 >= t0 }
+            .map { "\($0.0 ? "打斷" : "放開")\(SpeedLog.secs(t0, $0.1))" }.joined(separator: " ")
+        let intInfo = ints.isEmpty ? "" : "・聲音被\(ints) 秒"
+        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? (firstAt == nil ? "直接播失敗，改一次念" : "中途播不出來，剩下的再直接播") : "直接播")\(first)\(sess)\(err)\(tm)\(intInfo)\(early)")
         runDone = true
         IslaPlayer.shared.release(after: max(0, playingUntil.timeIntervalSinceNow))
     }

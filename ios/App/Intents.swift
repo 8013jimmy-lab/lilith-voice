@@ -82,14 +82,19 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
     var holding = false
     /// 邊收邊念時聲音已經設好、要到手：後面幾段不再重設模式（重設會讓別的 App 的音樂一下壓低一下放開、她的音量跟著忽大忽小）
     var heldReady = false
+    /// 最近被打斷的紀錄（開始/結束, 時間），速度紀錄用
+    var interrupts: [(Bool, Date)] = []
 
     override init() {
         super.init()
         // 被別的聲音打斷（例如 Siri）後，聲音要重新要
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
             let t = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
-            guard t == .began else { return }
-            MainActor.assumeIsolated { IslaPlayer.shared.heldReady = false }
+            MainActor.assumeIsolated {
+                IslaPlayer.shared.interrupts.append((t == .began, Date()))
+                if IslaPlayer.shared.interrupts.count > 20 { IslaPlayer.shared.interrupts.removeFirst() }
+                if t == .began { IslaPlayer.shared.heldReady = false }
+            }
         }
     }
 
@@ -126,6 +131,12 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
     /// 把聲音要過來（不播）。捷徑邊收邊念時先要，等第一句換好聲時就能馬上播
     func activate() throws {
         let session = AVAudioSession.sharedInstance()
+        // 耳機待命開著時，模式是它的（錄音＋播放），這裡只要求開聲音，失敗也不改成別的模式（改了會弄壞待命的麥克風）
+        if Wake.shared.wanted {
+            try session.setActive(true)
+            if holding { heldReady = true }
+            return
+        }
         do {
             // 耳機待命開著時，音訊模式是它的（還在聽名字、接耳機按鍵），不要換掉
             if !Wake.shared.wanted {
