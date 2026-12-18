@@ -69,7 +69,9 @@ actor Isla {
         let wav = try e.convert(base, indexRate: s.indexRate, pitchShift: s.pitch)
         let t3 = Date()
         let out = AudioIO.tidy(wav, sr: e.config.sr, volume: s.volume)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("isla-\(Int(t0.timeIntervalSince1970)).wav")
+        // 每段一個不重複的檔名：App 裡一段在播（或排著等播）時，下一段已經在換聲，
+        // 用秒數當檔名會撞名，清舊檔也會把還沒播的那段刪掉
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("isla-\(UUID().uuidString).wav")
         try AudioIO.writeWav(out, sr: e.config.sr, to: url)
         cleanOld(except: url)
         let f = { (a: Date, b: Date) in String(format: "%.1f", b.timeIntervalSince(a)) }
@@ -78,11 +80,14 @@ actor Isla {
                       samples: out, sr: e.config.sr)
     }
 
+    /// 只刪 10 分鐘以前的：比較新的可能還排著等播、或捷徑正要複製
     private func cleanOld(except keep: URL) {
         let tmp = FileManager.default.temporaryDirectory
-        let files = (try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
+        let files = (try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let cutoff = Date().addingTimeInterval(-600)
         for f in files where f.lastPathComponent.hasPrefix("isla-") && f != keep {
-            try? FileManager.default.removeItem(at: f)
+            let made = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if made < cutoff { try? FileManager.default.removeItem(at: f) }
         }
     }
 }

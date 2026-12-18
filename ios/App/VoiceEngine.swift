@@ -700,5 +700,3 @@ final class VoiceEngine {
         }
     }
 }
-
-/// 準備神經引擎時，每個模型、每種長度的一格

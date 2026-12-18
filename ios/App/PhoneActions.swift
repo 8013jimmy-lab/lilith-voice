@@ -144,7 +144,18 @@ enum PhoneActions {
         }
         guard let start = full(when) else { throw Fail(why: "看不懂時間「\(when)」") }
         let store = EKEventStore()
-        guard try await store.requestWriteOnlyAccessToEvents() else { throw Fail(why: "行事曆權限沒開") }
+        // 已經給過權限（早安簡報要的完整權限也算）就不用再問；
+        // 要問時照 Info 裡有的那個說明問，問了沒寫說明的那種權限 App 會直接閃退
+        let status = EKEventStore.authorizationStatus(for: .event)
+        let allowed: Bool
+        if status == .fullAccess || status == .writeOnly {
+            allowed = true
+        } else if Bundle.main.object(forInfoDictionaryKey: "NSCalendarsWriteOnlyAccessUsageDescription") != nil {
+            allowed = try await store.requestWriteOnlyAccessToEvents()
+        } else {
+            allowed = try await store.requestFullAccessToEvents()
+        }
+        guard allowed else { throw Fail(why: "行事曆權限沒開") }
         let e = EKEvent(eventStore: store)
         e.title = title.isEmpty ? "Vesper 排的行程" : title
         e.startDate = start

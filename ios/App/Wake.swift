@@ -412,7 +412,7 @@ nonisolated final class WakeEar: @unchecked Sendable {
             guard let self else { return }
             let text = result?.bestTranscription.formattedString ?? ""
             let done = (result?.isFinal ?? false) || error != nil
-            self.result(text, done: done)
+            self.result(text, done: done, from: r)
         }
         // 最多等 4 秒，辨識沒回來就放棄這段
         DispatchQueue.global().asyncAfter(deadline: .now() + 4) { [weak self] in self?.timeout(r) }
@@ -423,9 +423,10 @@ nonisolated final class WakeEar: @unchecked Sendable {
         req?.endAudio()
     }
 
-    private func result(_ text: String, done: Bool) {
+    private func result(_ text: String, done: Bool, from r: SFSpeechAudioBufferRecognitionRequest) {
         lock.lock()
-        guard !stopped else { lock.unlock(); return }
+        // 已經放棄（逾時、取消）的舊一段晚到的回報：不要動到正在聽的新一段
+        guard !stopped, req === r else { lock.unlock(); return }
         var call = false
         if !fired, Self.isName(text) {
             fired = true
