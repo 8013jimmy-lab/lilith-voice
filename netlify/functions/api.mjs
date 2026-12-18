@@ -1,6 +1,7 @@
 // Vesper 收件匣與設定 API
 // 環境變數：SITE_PASSWORD（網站密碼）、INBOX_KEY（給 Muse 送台詞用的金鑰）
-//           GEMINI_API_KEY（聊天用）、GEMINI_MODEL（選填，預設 gemini-3.5-flash-lite）
+//           ANTHROPIC_API_KEY（聊天用 Claude）、CLAUDE_MODEL（選填）
+//           GEMINI_API_KEY（沒有 Claude 時聊天用，或 Claude 太慢時備用）、GEMINI_MODEL（選填）
 import { getStore } from "@netlify/blobs";
 import { edgeSpeak } from "../lib/edge-tts.mjs";
 import { LIBRARY } from "../lib/playlists.mjs";
@@ -244,7 +245,7 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
     for (const b of blocks)
       if (b.type === "web_search_tool_result" && Array.isArray(b.content)) for (const x of b.content) addLink(x.url, x.title);
     // 音樂：找到 YouTube 影片就直接播（music.youtube.com/watch?v=…），找不到才開搜尋頁
-    const ytId = (u) => (String(u || "").match(/(?:youtube\.com\/watch\?(?:.*&)?v=|youtu\.be\/)([\w-]{11})/) || [])[1];
+    const ytId = ytIdOf;
     const found = [];
     for (const b of blocks) if (b.type === "web_search_tool_result" && Array.isArray(b.content)) for (const x of b.content) if (ytId(x.url)) found.push(ytId(x.url));
     for (let i = 0; i < actions.length; i++) {
@@ -849,7 +850,7 @@ async function chat(text, opts = {}) {
   let reply, by;
   let extra = { actions: [], links: [] };
   if (useClaude()) {
-    // Claude 最多等 6 秒；只有「太慢」才換 Gemini 救場，其他錯誤直接顯示出來（例如金鑰不對）
+    // 只有「太慢」（逾時）才換 Gemini 救場，其他錯誤直接顯示出來（例如金鑰不對）
     by = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
     try {
       if (useTools()) {
@@ -1295,7 +1296,6 @@ export default async (req) => {
       return new Response(await r.arrayBuffer(), { headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
     }
 
-    // 從 YouTube / YouTube Music 分享歌或歌單給她：GET /api/song?pw=…&url=…
     // 她記得的事：GET 看全部；POST {"memory":["…","…"]} 整份取代（拿來刪錯的）
     if (route === "memory") {
       if (req.method === "POST") {
@@ -1321,6 +1321,7 @@ export default async (req) => {
       const show = (arr, key) => byLevel(arr, key).map(([l, v]) => `［${l}］\n${v.map((x) => "・" + x).join("\n")}`).join("\n") || "（還沒有）";
       return json({ text: `【她自己】（${tr.length}/200）\n${show(tr, "trait")}\n\n【關於你】（${me.length}/3000）\n${show(me, "fact")}` });
     }
+    // 從 YouTube / YouTube Music 分享歌或歌單給她：GET /api/song?pw=…&url=…
     if (route === "song") {
       const link = url.searchParams.get("url") || (req.method === "POST" ? (await req.json().catch(() => ({}))).url : "");
       const r = await saveYouTube(link);
@@ -1335,8 +1336,6 @@ export default async (req) => {
         return json({ ok: true });
       }
     }
-
-    if (route === "info") return json({ inboxKeySet: !!process.env.INBOX_KEY });
 
     return json({ error: "找不到" }, 404);
   } catch (e) {
