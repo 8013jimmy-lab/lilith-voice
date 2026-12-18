@@ -521,8 +521,8 @@ function setLang(en) {
   MAX_CHARS = EN ? REPLY_MAX * 4 : REPLY_MAX; // 英文字母比較多
   // 他的名字：要叫中文的「守呈」，講英文時也不要拼成 Shou-cheng（App 會把這兩個字切出來用中文底聲念）
   NAME_RULE = EN
-    ? "\n【His name】When you call him by name, call him 守呈, written in Chinese characters exactly like that, even in an English sentence (e.g. \"Welcome home, 守呈.\"). Never romanize or translate it: no Shou-cheng, Shoucheng, Shou Cheng or Huang. This overrides any other name for him in memory or history. Don't use his name in every reply."
-    : "\n【他的名字】叫他名字時叫「守呈」，用中文字寫，不要寫成英文拼音（Shou-cheng 之類）。不用每句都叫。";
+    ? "\n【His name】Use his name rarely: only when greeting him at the start of a conversation or for a reminder or alert, at most once in a reply, and not if you used it in your last few replies. When you do, write it as 守呈 in Chinese characters exactly like that, even in an English sentence. Never romanize or translate it: no Shou-cheng, Shoucheng, Shou Cheng or Huang. This overrides any other name for him in memory or history."
+    : "\n【他的名字】很少叫他名字：只有對話剛開始打招呼、或提醒他事情時才叫，一則回覆最多一次，最近幾句叫過就不要再叫。叫的時候寫「守呈」，用中文字，不要寫成英文拼音（Shou-cheng 之類）。";
   LANG_RULE = EN
     ? "\n\n【Language — this overrides every rule above about 繁體中文】Reply ONLY in natural, casual spoken English, every single time, even when he writes in Chinese and even if earlier replies in the history were Chinese. Never write any Chinese characters, except his name 守呈 and the names of Chinese songs and singers: keep those exactly in their original Chinese characters (e.g. \"Okay, here's 洋蔥 by 五月天.\"), never translate or romanize them into English or pinyin. Short and soft, like talking, not writing. No emoji, no stage directions." + NAME_RULE
     : "\n\n【語言】只用自然的台灣繁體中文口語回覆，每一句都是；就算他用英文講、就算前面紀錄裡你講的是英文也一樣（歌名、專有名詞可以照原文）。" + NAME_RULE;
