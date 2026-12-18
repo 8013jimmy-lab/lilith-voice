@@ -250,7 +250,8 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
     for (let i = 0; i < actions.length; i++) {
       const a = actions[i];
       if (a.type !== "music") continue;
-      const id = ytId(a.video_url) || found[0];
+      // 沒有現成的影片 ID：伺服器自己去 YouTube 搜一次（比讓 Claude web_search 快好幾秒）
+      const id = ytId(a.video_url) || found[0] || (await ytFind(a.query));
       actions[i] = { type: "open", kind: "music", title: a.query, query: a.query,
         url: id ? `https://music.youtube.com/watch?v=${id}` : `https://music.youtube.com/search?q=${encodeURIComponent(a.query || "")}` };
     }
@@ -370,12 +371,12 @@ const ACTION_TOOLS = [
   },
   {
     name: "music",
-    description: "Play music on the user's iPhone (YouTube Music). Before calling, do ONE web_search to find the song's YouTube video URL and pass it as video_url, so it starts playing directly. Call it whenever his latest message shows he wants to hear music or a song now, however he phrases it and whatever the mood or context (to sleep, study, relax, work out, a rainy night, etc.), or when he just agreed (好、可以、放吧、嗯好) to music you offered in your previous reply. Examples: 放歌、放一首、再放一首、來首歌、放點音樂、我想聽歌、幫我放一點要睡覺的音樂、放點讀書時聽的、來點輕鬆的. If he names no song, pick one fitting song yourself and call this tool; never only name, suggest or announce a song in your reply without calling it. If you say you're playing something, you must have called it. Exception: 下一首/上一首 of what is already playing is the media tool. Not for just talking about music (e.g. asking what you like to listen to).",
+    description: "Play music on the user's iPhone (YouTube Music). Do NOT web_search for songs: just give the song and artist, the server finds the video itself and it starts playing directly. Call it whenever his latest message shows he wants to hear music or a song now, however he phrases it and whatever the mood or context (to sleep, study, relax, work out, a rainy night, etc.), or when he just agreed (好、可以、放吧、嗯好) to music you offered in your previous reply. Examples: 放歌、放一首、再放一首、來首歌、放點音樂、我想聽歌、幫我放一點要睡覺的音樂、放點讀書時聽的、來點輕鬆的. If he names no song, pick one fitting song yourself and call this tool; never only name, suggest or announce a song in your reply without calling it. If you say you're playing something, you must have called it. Exception: 下一首/上一首 of what is already playing is the media tool. Not for just talking about music (e.g. asking what you like to listen to).",
     input_schema: {
       type: "object",
       properties: {
         query: { type: "string", description: "Song and artist in its original language (e.g. '周杰倫 晴天'). If he only gives a mood or an artist, pick one specific fitting song yourself." },
-        video_url: { type: "string", description: "A youtube.com/watch?v=... URL of that song, found with web_search first (search e.g. '周杰倫 晴天 YouTube'). Prefer the official MV / official audio." },
+        video_url: { type: "string", description: "Only if this song is already listed under 【已經找過連結的】: its youtube.com/watch?v=... URL. Otherwise leave empty (never web_search for it)." },
       },
       required: ["query"],
     },
@@ -439,6 +440,25 @@ const ACTION_TOOLS = [
     },
   },
 ];
+// 用歌名＋歌手去 YouTube 搜尋頁撿第一支影片的 ID（不用金鑰、不用 web_search；最多等 3 秒，搜不到回 null）
+async function ytFind(q) {
+  q = String(q || "").trim();
+  if (!q) return null;
+  const t0 = Date.now();
+  try {
+    const r = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&sp=EgIQAQ%253D%253D`, {
+      headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "accept-language": "zh-TW,zh;q=0.9,en;q=0.8", cookie: "CONSENT=YES+1" },
+      signal: AbortSignal.timeout(3000),
+    });
+    const html = r.ok ? await r.text() : "";
+    const id = (html.match(/"videoId":"([\w-]{11})"/) || [])[1] || null;
+    console.log("ytFind", q, id || "沒找到", r.status, Date.now() - t0, "ms");
+    return id;
+  } catch (e) {
+    console.log("ytFind failed", q, e.message);
+    return null;
+  }
+}
 const ytIdOf = (u) => (String(u || "").match(/(?:youtube\.com\/watch\?(?:.*&)?v=|youtu\.be\/)([\w-]{11})/) || [])[1];
 // 網站和地圖都轉成捷徑能直接打開的網址（action=open, url=...）
 function toOpen(a) {
@@ -838,10 +858,13 @@ ${didRule}`;
             const forced = await claude(system + toolRule, contents, 1024, { ...callOpts, onEvent: undefined, timeout: 20000, toolChoice: { type: "tool", name: "music" } });
             if (forced.actions.some((a) => a.kind === "music")) {
               console.log("music fallback: forced music tool");
-              // 強制呼叫時沒辦法先 web_search：影片網址不在已知清單裡就可能是猜的，改開 YouTube Music 搜尋頁比較保險
+              // 強制呼叫時影片網址可能是猜的：不在已知清單裡就自己去 YouTube 搜，搜不到才開 YouTube Music 搜尋頁
               for (const a of forced.actions) {
                 const id = a.kind === "music" && ytIdOf(a.url);
-                if (id && !knownRule.includes(id)) a.url = `https://music.youtube.com/search?q=${encodeURIComponent(a.query || "")}`;
+                if (id && !knownRule.includes(id)) {
+                  const real = await ytFind(a.query);
+                  a.url = real ? `https://music.youtube.com/watch?v=${real}` : `https://music.youtube.com/search?q=${encodeURIComponent(a.query || "")}`;
+                }
               }
               rich = { ...forced, text: forced.text, actions: [...rich.actions.filter((a) => MEMO.includes(a.type)), ...forced.actions.filter((a) => !MEMO.includes(a.type))] };
             }
