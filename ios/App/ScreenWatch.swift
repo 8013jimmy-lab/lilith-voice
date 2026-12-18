@@ -417,7 +417,7 @@ final class ShortcutSpeaker {
     /// 換聲。「我查一下」這種固定的話存起來（和 App 裡同一份快取）；其他的複製成自己的檔，免得被下一段清掉
     private static func voice(_ text: String, cacheable: Bool, background: Bool) async throws -> (URL, String) {
         let s = Settings.shared
-        let key = "v3|\(text)|\(s.pitch)|\(s.indexRate)|\(s.volume)|\(s.rate)"   // 跟 Talk.voice 一樣
+        let key = "v4|\(text)|\(s.pitch)|\(s.indexRate)|\(s.volume)|\(s.rate)"   // 跟 Talk.voice 一樣
         var h: UInt64 = 0xcbf29ce484222325
         for b in key.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

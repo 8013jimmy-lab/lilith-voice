@@ -47,7 +47,7 @@ enum AudioIO {
     }
 
     /// 剪掉開頭結尾的空白、把太長的停頓縮短、調整音量（跟伺服器版 tidy 一樣）
-    static func tidy(_ a: [Float], sr: Int, volume: Float, maxGap: Double = 0.28, edge: Double = 0.05) -> [Float] {
+    static func tidy(_ a: [Float], sr: Int, volume: Float, maxGap: Double = 0.28, edge: Double = 0.05, tail: Double = 0.15) -> [Float] {
         guard !a.isEmpty else { return a }
         let win = max(1, sr / 100)                       // 10ms 一格
         let frames = a.count / win
@@ -61,12 +61,21 @@ enum AudioIO {
             a.withUnsafeBufferPointer { vDSP_maxmgv($0.baseAddress! + i * win, 1, &m, vDSP_Length(win)) }
             loud[i] = m > thr
         }
-        guard let first = loud.firstIndex(of: true), let last = loud.lastIndex(of: true) else { return a }
-        let edgeF = Int(edge * 100), gapF = Int(maxGap * 100)
+        guard let first = loud.firstIndex(of: true), var last = loud.lastIndex(of: true) else { return a }
+        // 結尾的子音、鼻音（例如 me、am 的尾巴）比較小聲，用更低的門檻往後找，免得最後一個字被剪掉
+        let soft = peak * 0.005
+        let hardLast = last
+        while last + 1 < frames && last - hardLast < 30 {   // 最多往後多留 0.3 秒
+            var m: Float = 0
+            a.withUnsafeBufferPointer { vDSP_maxmgv($0.baseAddress! + (last + 1) * win, 1, &m, vDSP_Length(win)) }
+            guard m > soft else { break }
+            last += 1
+        }
+        let edgeF = Int(edge * 100), gapF = Int(maxGap * 100), tailF = Int(tail * 100)
         var out: [Float] = []
         out.reserveCapacity(a.count)
         var i = max(0, first - edgeF)
-        let end = min(frames, last + 1 + edgeF)
+        let end = min(frames, last + 1 + tailF)
         while i < end {
             if !loud[i] && i > first && i < last {
                 var j = i
