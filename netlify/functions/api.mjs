@@ -96,6 +96,73 @@ async function gemini(systemText, contents, maxTokens = 800, opts = {}) {
   return reply;
 }
 
+// Claude 的串流回覆（SSE）拼回一般回覆的樣子：{ content, stop_reason, usage }。
+// 邊收邊通知：寫出的字 → onEvent({type:"text"})；開始上網查 → onEvent({type:"search"})
+async function readClaudeStream(r, onEvent) {
+  const blocks = [];
+  const partial = {};
+  let stop_reason = null;
+  const usage = {};
+  const tell = (ev) => { try { onEvent(ev); } catch {} };
+  const handle = (ev) => {
+    switch (ev.type) {
+      case "message_start":
+        Object.assign(usage, ev.message?.usage || {});
+        break;
+      case "content_block_start": {
+        const b = { ...(ev.content_block || {}) };
+        blocks[ev.index] = b;
+        if (b.type === "tool_use" || b.type === "server_tool_use") partial[ev.index] = "";
+        if (b.type === "server_tool_use") tell({ type: "search" });
+        if (b.type === "text" && b.text) tell({ type: "text", text: b.text });
+        break;
+      }
+      case "content_block_delta": {
+        const b = blocks[ev.index];
+        const dl = ev.delta || {};
+        if (!b) break;
+        if (dl.type === "text_delta") { b.text = (b.text || "") + (dl.text || ""); tell({ type: "text", text: dl.text || "" }); }
+        else if (dl.type === "input_json_delta") partial[ev.index] = (partial[ev.index] || "") + (dl.partial_json || "");
+        else if (dl.type === "thinking_delta") b.thinking = (b.thinking || "") + (dl.thinking || "");
+        else if (dl.type === "signature_delta") b.signature = dl.signature;
+        else if (dl.type === "citations_delta") (b.citations ||= []).push(dl.citation);
+        break;
+      }
+      case "content_block_stop":
+        if (ev.index in partial) {
+          try { blocks[ev.index].input = partial[ev.index] ? JSON.parse(partial[ev.index]) : {}; } catch { blocks[ev.index].input = {}; }
+          delete partial[ev.index];
+        }
+        break;
+      case "message_delta":
+        if (ev.delta?.stop_reason) stop_reason = ev.delta.stop_reason;
+        Object.assign(usage, ev.usage || {});
+        break;
+      case "error":
+        throw new Error("Claude 錯誤：" + (ev.error?.message || "串流中斷"));
+    }
+  };
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const data = chunk.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n");
+      if (!data) continue;
+      let ev;
+      try { ev = JSON.parse(data); } catch { continue; }
+      handle(ev);
+    }
+    if (done) break;
+  }
+  return { content: blocks.filter(Boolean), stop_reason, usage };
+}
+
 // ===== Claude（設定 ANTHROPIC_API_KEY 就改用 Claude；模型用 CLAUDE_MODEL，預設 Haiku 5.5）=====
 async function claude(systemText, contents, maxTokens = 400, opts = {}) {
   const key = process.env.ANTHROPIC_API_KEY;
@@ -141,14 +208,19 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
   let d = {};
   // 搜尋時 Claude 可能先暫停（pause_turn），要把結果送回去讓她繼續，最多 3 輪
   for (let round = 0; round < 3; round++) {
+    const streaming = typeof opts.onEvent === "function";
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       signal,
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(opts.tools ? { tools: opts.tools } : {}), ...(opts.toolChoice ? { tool_choice: opts.toolChoice } : {}) }),
+      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(opts.tools ? { tools: opts.tools } : {}), ...(opts.toolChoice ? { tool_choice: opts.toolChoice } : {}), ...(streaming ? { stream: true } : {}) }),
     });
-    d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error("Claude 錯誤：" + (d.error?.message || r.status));
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({}));
+      throw new Error("Claude 錯誤：" + (e.error?.message || r.status));
+    }
+    // App 邊收邊念：一邊收 Claude 寫的字，一邊交給 onEvent；收完拼回跟一般回覆一樣的格式
+    d = streaming ? await readClaudeStream(r, opts.onEvent) : await r.json().catch(() => ({}));
     blocks.push(...(d.content || []));
     const hasText = (d.content || []).some((b) => b.type === "text" && b.text.trim());
     const hasAction = (d.content || []).some((b) => b.type === "tool_use");
@@ -403,7 +475,8 @@ function toOpen(a) {
   }
   return a;
 }
-const SEARCH_TOOL = { type: "web_search_20250305", name: "web_search", max_uses: 2 };
+// 上網查最多一次：查兩次的回答要 10 秒左右
+const SEARCH_TOOL = { type: "web_search_20250305", name: "web_search", max_uses: 1 };
 const useTools = () => (process.env.LILITH_TOOLS || "on") !== "off";
 
 // 她只呼叫工具、沒說話時，自己補一句確認
@@ -752,17 +825,17 @@ async function chat(text, opts = {}) {
         const didRule = done.length ? `【你最近真的執行過的動作（系統紀錄，台北時間）】\n- ${done.join("\n- ")}\n只有這些是真的做過的；他問起時就照這個回答，不要說不確定。` : "【你最近沒有執行過任何提醒、鬧鐘或訊息動作。】";
         const toolRule = `\n\n【現在時間】${taipeiNow()}（台北時間）。
 【工具】
-- 他問到現在的資訊（地點、店家、營業時間、價格、交通、天氣、新聞、網址）時，一定要用 web_search 查，不要憑記憶回答；說出來的話不要念網址，連結會另外顯示給他。查完一樣用一兩句話回答。
+- 他問到你不可能知道、要最新資料的事（天氣、新聞、比賽結果、店家地點和營業時間、價格、交通、某部片在哪個平台、網址）時，一定要用 web_search 查，不要憑記憶回答；查一次就好。閒聊、心情、你自己的想法、他以前說過的事、一般常識，都直接回答，不要查（查一次要多等好幾秒）。要查的時候不用先說「我查一下」，App 會自己先講。說出來的話不要念網址，連結會另外顯示給他。查完一樣用一兩句話回答。
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、滑 Reels、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / swipe / website / maps / app），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
-        const callOpts = { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) };
+        const callOpts = { timeout: 40000, rich: true, debug: true, onEvent: opts.onEvent, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) };
         let rich = await claude(system + toolRule, contents, 1024, callOpts);
         // 保底：他明明要聽音樂，她卻只講了歌名、沒有呼叫任何動作工具時，強制再叫一次 music 工具
         const MEMO = ["remember", "shape_self", "forget"];
         if (wantsMusic(text) && !rich.actions.some((a) => !MEMO.includes(a.type))) {
           try {
-            const forced = await claude(system + toolRule, contents, 1024, { ...callOpts, timeout: 20000, toolChoice: { type: "tool", name: "music" } });
+            const forced = await claude(system + toolRule, contents, 1024, { ...callOpts, onEvent: undefined, timeout: 20000, toolChoice: { type: "tool", name: "music" } });
             if (forced.actions.some((a) => a.kind === "music")) {
               console.log("music fallback: forced music tool");
               // 強制呼叫時沒辦法先 web_search：影片網址不在已知清單裡就可能是猜的，改開 YouTube Music 搜尋頁比較保險
@@ -792,7 +865,7 @@ ${didRule}`;
         if (!reply && (mems.length || selfs.length)) reply = EN ? "Mm, I'll remember that." : "嗯，我記住了。";
         if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
       } else {
-        reply = await claude(system, contents, 300, { timeout: image || watching ? 20000 : 6000, cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg" })) });
+        reply = await claude(system, contents, 300, { onEvent: opts.onEvent, timeout: image || watching ? 20000 : 6000, cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg" })) });
       }
     } catch (e) {
       if (!isTimeout(e) || !process.env.GEMINI_API_KEY) {
@@ -955,6 +1028,101 @@ async function inbox(req, url) {
   return page(`<h2 id="done">✅ 已收到台詞</h2><p>${esc(String(text).slice(0, 200))}</p>`);
 }
 
+// 給捷徑和 App 的回覆：她的話加上扁平欄位；checkVoice = 語音伺服器開著時附上可直接播放的音檔網址（捷徑用）
+async function chatOut(msg, checkVoice) {
+  let v = checkVoice ? (await store().get("voice", { type: "json" })) || {} : {};
+  // 語音伺服器（Colab）關掉時不給 audio，免得捷徑卡在連不到的網址、後面的動作都沒做
+  if (v.url) {
+    // 一定要真的回 {"ok":true} 才算開著（關掉的臨時網址有時會回一般網頁）
+    const ok = await fetch(`${v.url}/health`, { signal: AbortSignal.timeout(2500) })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((j) => j && j.ok === true)
+      .catch(() => false);
+    console.log("voice server", v.url, ok ? "up" : "down");
+    if (!ok) v = {};
+  }
+  // 沒有語音伺服器時不回傳 audio，讓捷徑的「如果」判斷為沒有值
+  // 給捷徑用的扁平欄位：第一個動作（action/title/when/end/location/to/body）與第一個連結（link）
+  const flat = {};
+  const a = (msg.actions || [])[0];
+  if (a) {
+    flat.action = a.type;
+    for (const k of ["title", "when", "end", "location", "to", "body", "query", "url", "command", "app"]) if (a[k]) flat[k] = a[k];
+    if (a.type === "event" && a.when && !a.end) {
+      const t = new Date(a.when.replace(" ", "T") + ":00+08:00");
+      if (!isNaN(t)) flat.end = new Date(t.getTime() + 3600e3).toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }).slice(0, 16);
+    }
+  }
+  if (msg.links?.length) flat.link = msg.links[0].url;
+  return v.url ? { ...msg, ...flat, audio: `${v.url}/tts?key=${encodeURIComponent(v.key)}&text=${encodeURIComponent(msg.text)}` } : { ...msg, ...flat };
+}
+
+// App 邊收邊念：Claude 寫好一句就先送一句，她不用等整段寫完才開口。
+// 上網查的時候先送一句「我查一下」，最後送整份回覆（done），rest = 還沒送過、要接著念的部分
+function streamChat(text, chatOpts) {
+  const enc = new TextEncoder();
+  return new Response(
+    new ReadableStream({
+      async start(controller) {
+        const send = (o) => { try { controller.enqueue(enc.encode(JSON.stringify(o) + "\n")); } catch {} };
+        const sp = sentenceSender(send);
+        try {
+          const msg = await chat(text, { ...chatOpts, onEvent: sp.on });
+          send({ done: { ...(await chatOut(msg, false)), rest: sp.rest(msg.text) } });
+        } catch (e) {
+          send({ error: e.message || String(e) });
+        }
+        try { controller.close(); } catch {}
+      },
+    }),
+    { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-cache" } },
+  );
+}
+
+const FILLERS = () => EN // 照現在的語言（切換鍵）
+  ? ["Let me check.", "One sec, let me look.", "Hang on, let me look that up."]
+  : ["我查一下喔。", "等我一下，我查查看。", "我幫你查一下。"];
+
+// 把 Claude 一點一點寫出的字切成句子送出去（跟 shorten 一樣的長度上限，超過的就不送）
+function sentenceSender(send) {
+  let buf = "", said = "", searched = false, filled = false, stopped = false;
+  const clean = (t) => t.replace(/\(?https?:\/\/\S+\)?/g, "").replace(/\s+([，。,.!?！？])/g, "$1").replace(/\s+/g, " ").trim();
+  const flush = () => {
+    for (;;) {
+      const m = buf.match(/^[\s\S]*?(?:[。！？!?…]+[」』）)"'’”]*|\.(?=\s))/);
+      if (!m) return;
+      buf = buf.slice(m[0].length);
+      const t = clean(m[0]);
+      if (!t || stopped) continue;
+      if (said && (said + " " + t).length > MAX_CHARS * (searched ? 2.5 : 1)) { stopped = true; continue; }
+      said = said ? said + " " + t : t;
+      send({ say: t });
+    }
+  };
+  const norm = (t) => t.replace(/\s+/g, "");
+  return {
+    on(ev) {
+      if (ev.type === "search") {
+        searched = true;
+        if (!said && !filled && !buf.trim()) { filled = true; { const f = FILLERS(); send({ searching: true, say: f[Math.floor(Math.random() * f.length)] }); } }
+      } else if (ev.type === "text") {
+        buf += ev.text;
+        flush();
+      }
+    },
+    // 最後的回覆裡，前面已經送過的就不用再念；對不上（例如換成備用模型的回答）就只念已經送過的
+    rest(final) {
+      final = String(final || "");
+      if (!said) return final;
+      const head = norm(said);
+      if (!norm(final).startsWith(head)) return "";
+      let n = 0, i = 0;
+      while (i < final.length && n < head.length) { if (!/\s/.test(final[i])) n++; i++; }
+      return final.slice(i).trim();
+    },
+  };
+}
+
 export default async (req) => {
   const url = new URL(req.url);
   await useLang(); // 這次請求用中文還是英文（網站上的切換鍵）
@@ -1024,33 +1192,11 @@ export default async (req) => {
         const frames = req.method === "POST" && Array.isArray(body.frames) ? body.frames.slice(-4).map((f) => ({ data: String(f.data || ""), ago: Number(f.ago) || 0 })) : [];
         // 寶可夢全自動：捷徑每幾秒送「[AUTO]」＋螢幕畫面，她只決定下一步（不寫進聊天紀錄、不用人設）
         if (String(text || "").startsWith("[AUTO]")) return json(await autoStep(frames));
-        const msg = await chat(text, { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake"), image: img, frames, heard: body.heard });
-        // 給 iPhone 捷徑用：語音伺服器有開時，附上可直接播放的音檔網址
-        let v = (await store().get("voice", { type: "json" })) || {};
-        // 語音伺服器（Colab）關掉時不給 audio，免得捷徑卡在連不到的網址、後面的動作都沒做
-        if (v.url) {
-          // 一定要真的回 {"ok":true} 才算開著（關掉的臨時網址有時會回一般網頁）
-          const ok = await fetch(`${v.url}/health`, { signal: AbortSignal.timeout(2500) })
-            .then((r) => (r.ok ? r.json() : {}))
-            .then((j) => j && j.ok === true)
-            .catch(() => false);
-          console.log("voice server", v.url, ok ? "up" : "down");
-          if (!ok) v = {};
-        }
-        // 沒有語音伺服器時不回傳 audio，讓捷徑的「如果」判斷為沒有值
-        // 給捷徑用的扁平欄位：第一個動作（action/title/when/end/location/to/body）與第一個連結（link）
-        const flat = {};
-        const a = (msg.actions || [])[0];
-        if (a) {
-          flat.action = a.type;
-          for (const k of ["title", "when", "end", "location", "to", "body", "query", "url", "command", "app"]) if (a[k]) flat[k] = a[k];
-          if (a.type === "event" && a.when && !a.end) {
-            const t = new Date(a.when.replace(" ", "T") + ":00+08:00");
-            if (!isNaN(t)) flat.end = new Date(t.getTime() + 3600e3).toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }).slice(0, 16);
-          }
-        }
-        if (msg.links?.length) flat.link = msg.links[0].url;
-        return json(v.url ? { ...msg, ...flat, audio: `${v.url}/tts?key=${encodeURIComponent(v.key)}&text=${encodeURIComponent(msg.text)}` } : { ...msg, ...flat });
+        const chatOpts = { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake"), image: img, frames, heard: body.heard };
+        // App 要邊收邊念（stream）：一行一個 JSON —— {say} 寫好的一句、{searching, say} 開始上網查時先講的一句、最後 {done}
+        if (req.method === "POST" && body.stream) return streamChat(text, chatOpts);
+        const msg = await chat(text, chatOpts);
+        return json(await chatOut(msg, true));
       }
       if (req.method === "DELETE") {
         await store().setJSON("chat", []);
