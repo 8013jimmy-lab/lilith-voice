@@ -79,19 +79,21 @@ enum AudioIO {
                 i += 1
             }
         }
-        // 音量：先統一大小（RMS），再乘上使用者設定，最後防破音
-        var rms: Float = 0
-        vDSP_rmsqv(out, 1, &rms, vDSP_Length(out.count))
-        var g = rms > 0 ? min(2, max(0.25, 0.1 / rms)) * volume : volume
-        var res = [Float](repeating: 0, count: out.count)
-        vDSP_vsmul(out, 1, &g, &res, 1, vDSP_Length(out.count))
-        var pk: Float = 0
-        vDSP_maxmgv(res, 1, &pk, vDSP_Length(res.count))
-        if pk > 0.95 {
-            var s = 0.95 / pk
-            var limited = [Float](repeating: 0, count: res.count)
-            vDSP_vsmul(res, 1, &s, &limited, 1, vDSP_Length(res.count))
-            res = limited
+        // 音量：邊收邊念時一句一個檔，每句要一樣大聲。
+        // 只量有聲音的地方（句子裡的停頓不算），統一到同一個大小，再乘上使用者設定
+        var sum: Double = 0
+        var n = 0
+        for f in first...last where loud[f] {
+            for k in (f * win)..<min(a.count, (f + 1) * win) { sum += Double(a[k] * a[k]); n += 1 }
+        }
+        let rms = n > 0 ? Float((sum / Double(n)).squareRoot()) : 0
+        let g = rms > 0 ? min(3, max(0.25, 0.12 / rms)) * volume : volume
+        // 防破音：只壓太大的那幾個點，不再整句一起調小（以前某句有一個尖的點，整句就變小聲）
+        let knee: Float = 0.7, room: Float = 0.25
+        let res = out.map { x -> Float in
+            let y = x * g, m = abs(y)
+            guard m > knee else { return y }
+            return (y < 0 ? -1 : 1) * (knee + room * tanhf((m - knee) / room))
         }
         return smoothEdges(res, sr: sr)
     }
