@@ -167,7 +167,10 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let done = ObjectIdentifier(player)
         Task { @MainActor in
+            // 這個「播完了」可能晚到：下一段已經開始播了就不要動它（以前會把下一段停掉，話念到一半斷掉）
+            guard let cur = self.player, ObjectIdentifier(cur) == done else { return }
             self.player = nil
             if !Wake.shared.wanted && !self.holding {
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
