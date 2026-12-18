@@ -112,7 +112,7 @@ final class VoiceEngine {
 
     /// 16kHz 單聲道的聲音 → Isla 的聲音（取樣率 config.sr）
     func convert(_ audio16: [Float], indexRate: Float = 0.75, pitchShift: Double = 0) throws -> [Float] {
-        usedModels.removeAll(); usedANE.removeAll(); usedGPU = false; stageRun.removeAll(); stageLoad.removeAll()
+        usedGPU = false; stageRun.removeAll(); stageLoad.removeAll()
         convertStart = Date()
         defer { convertEnd = Date() }
         let maxLen = maxSeconds * Self.sr16
@@ -229,12 +229,6 @@ final class VoiceEngine {
         return dst
     }
 
-    /// 哪些模型（檔名/長度）已經在神經引擎上準備成功；只有這些在背景會用神經引擎，其他照舊用 CPU
-    static var aneOK: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: "aneOK") ?? []) }
-        set { UserDefaults.standard.set(Array(newValue), forKey: "aneOK") }
-    }
-
     /// 上一次換聲每個模型花的秒數（跑、載入分開），速度紀錄要列
     private var stageRun: [String: Double] = [:]
     private var stageLoad: [String: Double] = [:]
@@ -256,52 +250,13 @@ final class VoiceEngine {
         return parts.joined(separator: "・")
     }
 
-    /// 上一次換聲用到的模型，和其中用神經引擎的（速度紀錄要標）
-    private var usedModels: Set<String> = []
-    private var usedANE: Set<String> = []
+    /// 上一次換聲音色有沒有用 GPU（速度紀錄要標）
     private var usedGPU = false
 
-    /// 現在用哪種晶片：前景 CPU；背景預設 CPU，開了神經引擎就標幾個模型用了神經引擎
+    /// 現在用哪種晶片：前景音色 GPU、其他 CPU；背景全部 CPU
     var unitsName: String {
         guard background else { return usedGPU ? "前景 音色 GPU" : "前景 CPU" }
-        if usedANE.isEmpty { return "背景 CPU" }
-        return usedANE.count == usedModels.count ? "背景 神經引擎" : "背景 神經引擎 \(usedANE.count)/\(usedModels.count)"
-    }
-
-    /// 先在前景把每種長度的模型用神經引擎編譯一次（第一次很久），之後背景載入就快了。
-    /// 哪個模型神經引擎不支援，就記下來、之後那個模型都用 CPU，不再浪費時間試
-    func prepareANE(progress: (ANEStep) -> Void) -> [String] {
-        var models = [("聽內容", contentvecURL), ("音色", voiceURL)]
-        if let p = pitchURL { models.append(("音高", p)) }
-        let buckets = config.buckets
-        // 先把全部格子列出來（等待中），畫面才看得到總共有哪些
-        for sec in buckets { for (name, _) in models { progress(ANEStep(model: name, sec: sec, state: .waiting)) } }
-        var ok = Set<String>(), failed = Set<String>(), lines: [String] = []
-        for sec in buckets {
-            for (name, url) in models {
-                if failed.contains(name) { progress(ANEStep(model: name, sec: sec, state: .skipped)); continue }
-                let t = Date()
-                progress(ANEStep(model: name, sec: sec, state: .running(t)))
-                let cfg = MLModelConfiguration()
-                cfg.computeUnits = .cpuAndNeuralEngine
-                cfg.functionName = "s\(sec)"
-                do {
-                    _ = try MLModel(contentsOf: url, configuration: cfg)
-                    ok.insert(url.lastPathComponent + "/s\(sec)")
-                    let secs = Date().timeIntervalSince(t)
-                    print("[Isla] 神經引擎準備 \(url.lastPathComponent)/s\(sec)，\(Int(secs)) 秒")
-                    progress(ANEStep(model: name, sec: sec, state: .done(secs)))
-                } catch {
-                    failed.insert(name)
-                    print("[Isla] 神經引擎不支援 \(url.lastPathComponent)/s\(sec)：\(error)")
-                    let why = String(error.localizedDescription.prefix(80))
-                    progress(ANEStep(model: name, sec: sec, state: .failed(why, Date().timeIntervalSince(t))))
-                    lines.append("\(name)：\(sec) 秒長度不行，這個之後用 CPU")
-                }
-            }
-        }
-        Self.aneOK = ok
-        return lines
+        return "背景 CPU"
     }
 
     /// 上次換聲用的長度（秒）。下次一叫就先載入這個長度，大部分句子剛好用得上
@@ -320,10 +275,6 @@ final class VoiceEngine {
         for u in urls { _ = try model(u, function: "s\(sec)") }
     }
 
-    private func useANE(_ base: String) -> Bool {
-        background && Settings.shared.useANE && Self.aneOK.contains(base)
-    }
-
     /// 前景時音色用 GPU。其他兩個模型本來就快（0.1～0.5 秒），留在 CPU，省記憶體也少一次載入
     private func useGPU(_ url: URL) -> Bool { !background && gpuFails < 2 && url == voiceURL }
     /// GPU 失敗幾次了（例如換聲到一半剛好切到背景）。失敗兩次，這次開 App 之後就都用 CPU
@@ -331,8 +282,7 @@ final class VoiceEngine {
 
     private func cacheKey(_ url: URL, _ function: String) -> String {
         let base = url.lastPathComponent + "/" + function
-        if useGPU(url) { return base + "/gpu" }
-        return base + (useANE(base) ? "/ane" : "/cpu")
+        return base + (useGPU(url) ? "/gpu" : "/cpu")
     }
 
     /// 這個長度的三個模型是不是都已經在記憶體裡
@@ -343,11 +293,7 @@ final class VoiceEngine {
     }
 
     private func model(_ url: URL, function: String) throws -> MLModel {
-        let base = url.lastPathComponent + "/" + function
         let gpu = useGPU(url)
-        let ane = !gpu && useANE(base)
-        usedModels.insert(url.lastPathComponent)
-        if ane { usedANE.insert(url.lastPathComponent) }
         if gpu { usedGPU = true }
         let key = cacheKey(url, function)
         if let m = loaded[key] {
@@ -357,9 +303,8 @@ final class VoiceEngine {
             return m
         }
         let cfg = MLModelConfiguration()
-        // 前景的音色用 GPU；其他用 CPU。
-        // 開了神經引擎開關、而且這個模型準備成功過，背景才用神經引擎
-        cfg.computeUnits = gpu ? .cpuAndGPU : (ane ? .cpuAndNeuralEngine : .cpuOnly)
+        // 前景的音色用 GPU；其他、還有背景全部用 CPU
+        cfg.computeUnits = gpu ? .cpuAndGPU : .cpuOnly
         cfg.functionName = function
         let t = Date()
         print("[Isla] 載入 \(key)…")
@@ -757,16 +702,3 @@ final class VoiceEngine {
 }
 
 /// 準備神經引擎時，每個模型、每種長度的一格
-struct ANEStep: Sendable, Identifiable {
-    enum State: Sendable {
-        case waiting
-        case running(Date)
-        case done(Double)
-        case failed(String, Double)
-        case skipped
-    }
-    let model: String
-    let sec: Int
-    var state: State
-    var id: String { model + "/\(sec)" }
-}

@@ -42,13 +42,6 @@ actor Isla {
         Task.detached(priority: priority) { try? await Isla.shared.preload(background: background) }
     }
 
-    /// 用神經引擎把每種長度都編譯一次（App 開著的時候按）
-    func prepareANE(progress: @escaping @Sendable (ANEStep) -> Void) throws -> (seconds: Double, lines: [String], ok: Bool) {
-        let t = Date()
-        let lines = try loadEngine().prepareANE(progress: progress)
-        return (Date().timeIntervalSince(t), lines, !VoiceEngine.aneOK.isEmpty)
-    }
-
     struct Result {
         let url: URL
         let seconds: Double

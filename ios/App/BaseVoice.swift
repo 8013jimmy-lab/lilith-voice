@@ -174,11 +174,6 @@ final class Settings: @unchecked Sendable {
         get { d.object(forKey: "pitch") as? Double ?? 0 }
         set { d.set(newValue, forKey: "pitch") }
     }
-    /// 背景（捷徑）換聲用神經引擎，不用 CPU。要先在 App 裡按「準備神經引擎」
-    var useANE: Bool {
-        get { d.bool(forKey: "useANE") }
-        set { d.set(newValue, forKey: "useANE") }
-    }
     /// 她講英文時，字幕下面加中文翻譯（App 字幕和捷徑回傳的文字都是）
     var subZh: Bool {
         get { d.object(forKey: "subZh") as? Bool ?? true }

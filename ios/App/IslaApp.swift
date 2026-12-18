@@ -47,10 +47,6 @@ struct SettingsView: View {
     @State private var busy = false
     @State private var player: AVAudioPlayer?
     @State private var speedLines = SpeedLog.lines
-    @State private var useANE = Settings.shared.useANE
-    @State private var aneStatus = ""
-    @State private var aneSteps: [ANEStep] = []
-    @State private var aneBusy = false
 
     var body: some View {
         NavigationStack {
@@ -150,18 +146,6 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    Toggle("背景換聲用神經引擎", isOn: $useANE)
-                        .onChange(of: useANE) { _, on in Settings.shared.useANE = on }
-                    Button(aneBusy ? "準備中…" : "準備神經引擎") { Task { await prepareANE() } }
-                        .disabled(aneBusy)
-                    if !aneSteps.isEmpty { ANEProgressView(steps: aneSteps) }
-                    if !aneStatus.isEmpty {
-                        Text(aneStatus).font(.footnote).foregroundStyle(.secondary)
-                    }
-                } header: { Text("換聲速度（捷徑）") } footer: {
-                    Text("第一次要先按「準備神經引擎」，App 開著等它跑完，可能要好幾分鐘。準備好會自動打開開關。之後看「速度紀錄」的換聲秒數，變慢或出錯就關掉，回到 CPU。")
-                }
-                Section {
                     TextField("網站網址", text: $siteURL)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .onSubmit { Settings.shared.siteURL = siteURL }
@@ -187,37 +171,6 @@ struct SettingsView: View {
                 catch { status = "載入失敗：\(error.localizedDescription)" }
             }
         }
-    }
-
-    private func prepareANE() async {
-        aneBusy = true
-        aneStatus = "準備中…手機會變熱，App 先不要關"
-        do {
-            aneSteps = []
-            let r = try await Isla.shared.prepareANE { step in
-                Task { @MainActor in
-                    if let i = aneSteps.firstIndex(where: { $0.id == step.id }) {
-                        // 晚到的「等待中」不要蓋掉已經在跑或跑完的
-                        if case .waiting = step.state { return }
-                        aneSteps[i] = step
-                    }
-                    else { aneSteps.append(step) }
-                }
-            }
-            let summary = r.lines.joined(separator: "\n")
-            if r.ok {
-                Settings.shared.useANE = true
-                useANE = true
-                aneStatus = "準備好了，花了 \(Int(r.seconds / 60)) 分鐘。開關已打開，從捷徑叫她試試看\n" + summary
-            } else {
-                Settings.shared.useANE = false
-                useANE = false
-                aneStatus = "這些模型神經引擎都不支援，維持用 CPU\n" + summary
-            }
-        } catch {
-            aneStatus = "準備失敗：\(error.localizedDescription)（開關沒動）"
-        }
-        aneBusy = false
     }
 
     private func speak() async {
@@ -250,53 +203,5 @@ final class NotifyDelegate: NSObject, UNUserNotificationCenterDelegate, @uncheck
             return
         }
         completionHandler([.sound])
-    }
-}
-
-/// 準備神經引擎的進度：一列一種長度，每格一個模型。跑到的那格會轉圈、秒數一直跳
-struct ANEProgressView: View {
-    let steps: [ANEStep]
-
-    private var secs: [Int] {
-        var seen: [Int] = []
-        for s in steps where !seen.contains(s.sec) { seen.append(s.sec) }
-        return seen
-    }
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(secs, id: \.self) { sec in
-                    HStack(spacing: 10) {
-                        Text("\(sec) 秒").frame(width: 38, alignment: .leading).foregroundStyle(.secondary)
-                        ForEach(steps.filter { $0.sec == sec }) { s in cell(s, now: ctx.date) }
-                    }
-                }
-                ForEach(steps) { s in
-                    if case .failed(let why, _) = s.state {
-                        Text("✗ \(s.model) \(s.sec) 秒：\(why)").foregroundStyle(.red)
-                    }
-                }
-            }
-            .font(.caption.monospacedDigit())
-        }
-    }
-
-    @ViewBuilder private func cell(_ s: ANEStep, now: Date) -> some View {
-        switch s.state {
-        case .waiting:
-            Text("○ \(s.model)").foregroundStyle(.secondary)
-        case .running(let start):
-            HStack(spacing: 3) {
-                ProgressView().controlSize(.mini)
-                Text("\(s.model) \(Int(now.timeIntervalSince(start)))s").foregroundStyle(.orange)
-            }
-        case .done(let t):
-            Text("✓ \(s.model) \(Int(t))s").foregroundStyle(.green)
-        case .failed(_, let t):
-            Text("✗ \(s.model) \(Int(t))s").foregroundStyle(.red)
-        case .skipped:
-            Text("– \(s.model)").foregroundStyle(.secondary)
-        }
     }
 }
