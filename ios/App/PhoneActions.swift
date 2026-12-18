@@ -31,7 +31,7 @@ enum PhoneActions {
         if list.isEmpty, let t = json["action"] as? String {
             var a = json; a["type"] = t; list = [a]
         }
-        let zh = reply.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+        let zh = BaseVoice.isChinese(reply)   // 英文句子裡只有「守呈」兩個中文字，還是算英文
         var oks: [String] = []
         var fails: [String] = []
         for a in list {

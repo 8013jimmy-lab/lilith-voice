@@ -2,8 +2,7 @@
 import AVFoundation
 
 enum BaseVoice {
-    /// 回傳 16kHz 單聲道的底聲
-    /// 大部分是中文才用台灣中文的底聲（HsiaoChen）；英文句子裡夾幾個中文字（歌名之類）還是用 Aria
+    /// 大部分是中文才用台灣中文的底聲（HsiaoChen）
     static func isChinese(_ text: String) -> Bool {
         var cjk = 0, latin = 0
         for u in text.unicodeScalars {
@@ -13,9 +12,75 @@ enum BaseVoice {
         return cjk > 0 && cjk * 3 >= latin   // 一個中文字大約等於三個英文字母
     }
 
+    /// 回傳 16kHz 單聲道的底聲
     static func speak(_ text: String) async throws -> [Float] {
+        let parts = split(text)
+        if parts.count > 1, let a = try? await speakMixed(parts), !a.isEmpty { return a }
+        return try await speakOne(text)
+    }
+
+    private static func speakOne(_ text: String) async throws -> [Float] {
         if let a = try? await aria(text), !a.isEmpty { return a }
         return try await system(text)
+    }
+
+    private static func isHan(_ u: Unicode.Scalar) -> Bool {
+        (0x4E00...0x9FFF).contains(u.value) || (0x3400...0x4DBF).contains(u.value)
+    }
+
+    /// 英文句子裡夾中文（例如叫他「守呈」）：切成一段一段，英文用 Aria、中文用 HsiaoChen 念，
+    /// 不然 Aria 念不出中文字。只有英文字母、中文字會決定是哪一種，空白標點跟著前一段
+    static func split(_ text: String) -> [(text: String, zh: Bool)] {
+        var out: [(text: String, zh: Bool)] = []
+        var cur = "", curZh: Bool? = nil
+        for u in text.unicodeScalars {
+            let kind: Bool? = isHan(u) ? true : (CharacterSet.letters.contains(u) && u.isASCII ? false : nil)
+            if let k = kind, let c = curZh, k != c {
+                out.append((text: cur, zh: c)); cur = ""
+            }
+            if let k = kind { curZh = k }
+            cur.unicodeScalars.append(u)
+        }
+        if !cur.isEmpty { out.append((text: cur, zh: curZh ?? false)) }
+        // 只有一種、或切太碎（大段中文裡夾很多英文歌名之類）：照舊整句一起念
+        if out.count < 2 || out.count > 7 { return [(text: text, zh: isChinese(text))] }
+        return out
+    }
+
+    /// 每段分開拿底聲（同時拿），去掉每段頭尾的靜音再接起來；中間有標點就停頓久一點
+    private static func speakMixed(_ parts: [(text: String, zh: Bool)]) async throws -> [Float] {
+        let audios = try await withThrowingTaskGroup(of: (Int, [Float]).self) { g in
+            for (i, p) in parts.enumerated() {
+                g.addTask { (i, try await speakOne(p.text.trimmingCharacters(in: .whitespacesAndNewlines))) }
+            }
+            var r = [[Float]](repeating: [], count: parts.count)
+            for try await (i, a) in g { r[i] = a }
+            return r
+        }
+        print("[Isla] 底聲：中英分段 \(parts.map { ($0.zh ? "中:" : "英:") + $0.text }.joined(separator: " | "))")
+        var out: [Float] = []
+        for (i, a) in audios.enumerated() {
+            let t = trimSilence(a)
+            if t.isEmpty { continue }
+            if !out.isEmpty {
+                // 只看接縫：上一段最後一個字、這一段第一個字是不是標點
+                let prev = parts[i - 1].text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.last
+                let next = parts[i].text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.first
+                let marks = ",.!?;:，。！？；：、…".unicodeScalars
+                let pause = [prev, next].contains { $0.map { marks.contains($0) } ?? false }
+                out += [Float](repeating: 0, count: Int(16000 * (pause ? 0.22 : 0.05)))
+            }
+            out += t
+        }
+        return out
+    }
+
+    /// 去掉頭尾的靜音，各留 30 毫秒（16kHz）
+    static func trimSilence(_ a: [Float], threshold: Float = 0.01) -> [Float] {
+        guard let first = a.firstIndex(where: { abs($0) > threshold }),
+              let last = a.lastIndex(where: { abs($0) > threshold }) else { return [] }
+        let pad = 480
+        return Array(a[max(0, first - pad)...min(a.count - 1, last + pad)])
     }
 
     /// 網站的 /api/aria 會回傳 Aria 念的 WAV（金鑰放在網站上，不放在手機裡）
@@ -36,7 +101,8 @@ enum BaseVoice {
         // Azure 回傳 WAV，Edge 回傳 MP3
         let ext = (http.value(forHTTPHeaderField: "Content-Type") ?? "").contains("mpeg") ? "mp3" : "wav"
         print("[Isla] 底聲：Aria（\(ext)）")
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("aria.\(ext)")
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("aria-\(UUID().uuidString).\(ext)")   // 分段同時拿，檔名要不一樣
+        defer { try? FileManager.default.removeItem(at: tmp) }
         try data.write(to: tmp)
         return try AudioIO.load16k(tmp)
     }
