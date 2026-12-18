@@ -57,8 +57,8 @@ drive.mount('/content/drive')
 Netlify 環境變數：
 - `SITE_PASSWORD`：進入網站的密碼
 - `INBOX_KEY`：給 Muse 送台詞用的金鑰（跟密碼不同）
-- `GEMINI_API_KEY`：聊天用的 Gemini 金鑰（Google AI Studio 申請）
-- `GEMINI_MODEL`：選填，預設 `gemini-3.5-flash-lite`
+- `ANTHROPIC_API_KEY`：聊天用的 Claude 金鑰
+- `CLAUDE_MODEL`：選填，預設 `claude-haiku-5-5`
 
 Muse 送台詞：打開 `https://你的網站/inbox?key=INBOX_KEY&text=台詞`（台詞要網址編碼）。
 不帶 text 打開，會出現一個輸入框加送出按鈕。
@@ -82,7 +82,7 @@ Header: content-type: application/json
 Body:   { "event": "ally_down", "detail": "隊友倒地，在東北方 12 公尺", "status": "<#aia-status 文字，選填>" }
 
 回傳 200: { "text": "Isla 的一句話", "voice": { "url": "https://xxx.trycloudflare.com", "key": "..." } 或 null }
-錯誤:    403 金鑰不對 / 429 太頻繁 / 502 Gemini 失敗，內容 { "error": "..." }
+錯誤:    403 金鑰不對 / 429 太頻繁 / 502 模型失敗，內容 { "error": "..." }
 ```
 
 拿到 voice 時：`GET {voice.url}/tts?text=<encodeURIComponent(text)>`，header `x-key: {voice.key}`，回傳 audio/wav，直接播放。

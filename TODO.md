@@ -13,4 +13,4 @@
 - [ ] 唱《路過人間》（sing.sh → Applio → mix.sh）
 - [ ] 加到主畫面的網頁 App
 - [ ] 刪掉 LINE 區塊裡測試用的「快速查看」（在手機的主捷徑裡，不在 App 程式碼）
-- [ ] 確認 Netlify 的 GEMINI_MODEL 要不要刪
+- [ ] 伺服器拿掉 Gemini 備用部署後，Netlify 的 GEMINI_API_KEY、GEMINI_MODEL、GEMINI_FALLBACK、GEMINI_TIMEOUT 可以刪

@@ -1,7 +1,6 @@
 // Vesper 收件匣與設定 API
 // 環境變數：SITE_PASSWORD（網站密碼）、INBOX_KEY（給 Muse 送台詞用的金鑰）
-//           ANTHROPIC_API_KEY（聊天用 Claude）、CLAUDE_MODEL（選填）
-//           GEMINI_API_KEY（沒有 Claude 時聊天用，或 Claude 太慢時備用）、GEMINI_MODEL（選填）
+//           ANTHROPIC_API_KEY（聊天用 Claude，一定要有）、CLAUDE_MODEL（選填）
 import { getStore } from "@netlify/blobs";
 import { edgeSpeak } from "../lib/edge-tts.mjs";
 import { LIBRARY } from "../lib/playlists.mjs";
@@ -67,34 +66,6 @@ const DEFAULT_PERSONA = `你是 Vesper（中文名昏星），正在和使用者
 
 async function getPersona() {
   return (await store().get("persona", { type: "json" }))?.text || DEFAULT_PERSONA;
-}
-
-async function gemini(systemText, contents, maxTokens = 800, opts = {}) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error("還沒設定 GEMINI_API_KEY");
-  const model = opts.model || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  // Netlify 函式約 10 秒就會被切斷（捷徑會收到錯誤頁），所以有時間上限
-  const signal = AbortSignal.timeout(opts.timeout || Number(process.env.GEMINI_TIMEOUT || 8000));
-  const call = (level) =>
-    fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      signal,
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemText }] },
-        contents,
-        generationConfig: { maxOutputTokens: maxTokens, ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}) },
-      }),
-    });
-  // 聊天不需要深度思考：先要求最少思考，不支援就改「低」，都不支援才用預設（預設會想很久）
-  let r = await call("minimal");
-  if (r.status === 400) r = await call("low");
-  if (r.status === 400) r = await call(null);
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error("Gemini 錯誤：" + (d.error?.message || r.status));
-  const reply = (d.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
-  if (!reply) throw new Error("Gemini 沒有回覆（可能被安全過濾擋下）");
-  return reply;
 }
 
 // Claude 的串流回覆（SSE）拼回一般回覆的樣子：{ content, stop_reason, usage }。
@@ -164,9 +135,10 @@ async function readClaudeStream(r, onEvent) {
   return { content: blocks.filter(Boolean), stop_reason, usage };
 }
 
-// ===== Claude（設定 ANTHROPIC_API_KEY 就改用 Claude；模型用 CLAUDE_MODEL，預設 Haiku 5.5）=====
+// ===== Claude（金鑰 ANTHROPIC_API_KEY；模型用 CLAUDE_MODEL，預設 Haiku 5.5）=====
 async function claude(systemText, contents, maxTokens = 400, opts = {}) {
   const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) throw new Error("還沒設定 ANTHROPIC_API_KEY");
   const model = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
   // Claude 要求 user / assistant 交替、而且第一句是 user：把連續同一方的話合併
   const messages = [];
@@ -538,7 +510,6 @@ function taipeiNow() {
   });
   return f.format(d);
 }
-const useClaude = () => !!process.env.ANTHROPIC_API_KEY;
 
 // 回覆長度上限（字），可用環境變數 REPLY_MAX 調整；越短念得越快
 const REPLY_MAX = Number(process.env.REPLY_MAX || 30);
@@ -692,29 +663,6 @@ async function saveTraits(items) {
   console.log("traits saved:", items.map((i) => i.trait).join(" | "));
 }
 
-const AUTO_RULE = `You are auto-playing Pokémon GO on his phone (an alt account). The images are his iPhone screen, oldest to newest; decide from the LAST one.
-Do exactly ONE next step by calling the swipe tool once, or call nothing and reply WAIT or STOP.
-- Map with a wild Pokémon visible: command=tap, x,y = center of the Pokémon nearest his avatar (never PokéStops, gyms, other players or his avatar).
-- Map with no Pokémon: WAIT.
-- Encounter screen (a Pokémon in front, Poké Ball at the bottom): command=throw, x,y = center of the Poké Ball, power 0.5–1.5 (Pokémon far away / small / high on screen → stronger; default 1.0).
-- Ball wobbling, catch animation, loading, transitions: WAIT.
-- Caught / Gotcha / Pokédex entry / any OK or 確定 button: command=tap on that button.
-- Pokémon fled, or a popup with an X: command=tap on the X / close button.
-- A warning, ban or "cheating" message, a login or error screen, out of Poké Balls, or not Pokémon GO: STOP.
-Text reply: one word — WAIT, STOP, or GO (when you called the tool). x,y are fractions 0–1 of the image (top-left 0,0).`;
-
-async function autoStep(frames) {
-  if (!frames.length) return { text: "STOP", why: "沒有螢幕畫面（螢幕廣播沒開？）" };
-  const tool = ACTION_TOOLS.find((t) => t.name === "swipe");
-  const r = await claude(AUTO_RULE, [{ role: "user", parts: [{ text: "下一步？" }] }], 300, {
-    timeout: 20000, rich: true, tools: [tool],
-    images: frames.map((f) => ({ data: f.data, media_type: "image/jpeg" })),
-  });
-  const a = (r.actions || []).find((x) => x.type === "swipe");
-  const text = a ? "GO" : /STOP/i.test(r.text || "") ? "STOP" : "WAIT";
-  return a ? { text, action: "swipe", command: a.command } : { text };
-}
-
 // 他是不是想聽音樂（放／聽 + 音樂／歌）；切歌、歌單、只是聊音樂的不算
 function wantsMusic(t) {
   t = String(t || "");
@@ -845,12 +793,10 @@ async function chat(text, opts = {}) {
       `\n他在玩寶可夢 GO、要你點地圖上的寶可夢時：看最後一張畫面，找出寶可夢（不是補給站、道館或他自己的角色），用 swipe 工具 command=tap，x、y 是那隻寶可夢中心在畫面裡的位置（0～1，左上角是 0,0）。有好幾隻就挑離角色最近的。看不到寶可夢就跟他說。進入抓捕畫面後他說丟球，就用 command=throw。`;
   const system = persona + library + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + timetableRule() + briefRule + screenRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
-  const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
   let reply, by;
   let extra = { actions: [], links: [] };
-  if (useClaude()) {
-    // 只有「太慢」（逾時）才換 Gemini 救場，其他錯誤直接顯示出來（例如金鑰不對）
+  {
+    // 太慢（逾時）就回「恍神」那句；其他錯誤直接顯示出來（例如金鑰不對）
     by = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
     try {
       if (useTools()) {
@@ -905,32 +851,7 @@ ${didRule}`;
         reply = await claude(system, contents, 300, { onEvent: opts.onEvent, timeout: image || watching ? 20000 : 6000, cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg" })) });
       }
     } catch (e) {
-      if (!isTimeout(e) || !process.env.GEMINI_API_KEY) {
-        if (!isTimeout(e)) throw e;
-      } else {
-        by = backup + "（Claude 太慢，備用）";
-        try {
-          reply = await gemini(system, contents, 400, { model: backup, timeout: 3000 });
-        } catch (e2) {
-          if (!isTimeout(e2)) throw e2;
-        }
-      }
-    }
-  } else {
-    by = main;
-    try {
-      // 主模型最多等 5.5 秒；太慢就換快的備用模型再等 3 秒，兩個都慢才回「恍神」
-      reply = await gemini(system, contents, 400, { model: main, timeout: main === backup ? 8000 : 5500 });
-    } catch (e) {
       if (!isTimeout(e)) throw e;
-      if (main !== backup) {
-        by = backup + "（備用）";
-        try {
-          reply = await gemini(system, contents, 400, { model: backup, timeout: 3000 });
-        } catch (e2) {
-          if (!isTimeout(e2)) throw e2;
-        }
-      }
     }
   }
   if (!reply) by = "逾時";
@@ -955,7 +876,7 @@ async function translateZh(text) {
   if (han >= latin) return "";
   const sys = "把使用者給的英文翻成自然的台灣繁體中文口語，語氣照原文（溫柔、隨口）。只回翻譯本身，不要解釋、不要加引號、不要保留英文原文。";
   const ask = [{ role: "user", parts: [{ text: t }] }];
-  const out = useClaude() ? await claude(sys, ask, 400, { timeout: 8000 }) : await gemini(sys, ask, 400, { timeout: 8000 });
+  const out = await claude(sys, ask, 400, { timeout: 8000 });
   return out.replace(/^["「『]|["」』]$/g, "").trim();
 }
 
@@ -999,7 +920,7 @@ async function game(req) {
   const prompt = `事件：${event}${detail ? "\n細節：" + detail : ""}${status ? "\n目前狀態：\n" + status : ""}${recent.length ? "\n你最近說過：" + recent.join(" / ") : ""}`;
   try {
     const ask = [{ role: "user", parts: [{ text: prompt }] }];
-    const text = (useClaude() ? await claude(system, ask, 200) : await gemini(system, ask, 200)).replace(/\s+/g, " ").slice(0, 120);
+    const text = (await claude(system, ask, 200)).replace(/\s+/g, " ").slice(0, 120);
     await store().setJSON("game_recent", [...recent, text].slice(-6));
     const v = (await store().get("voice", { type: "json" })) || {};
     return gameJson({ text, voice: v.url ? { url: v.url, key: v.key } : null });
@@ -1227,8 +1148,6 @@ export default async (req) => {
         const img = req.method === "POST" && body.image ? { data: body.image, media_type: body.mime || "image/jpeg" } : null;
         // 螢幕畫面（Vesper App 的「Vesper 看著回答」送來）：frames = [{data, ago}]（最多 4 張），heard = 影片聲音轉的文字
         const frames = req.method === "POST" && Array.isArray(body.frames) ? body.frames.slice(-4).map((f) => ({ data: String(f.data || ""), ago: Number(f.ago) || 0 })) : [];
-        // 寶可夢全自動：捷徑每幾秒送「[AUTO]」＋螢幕畫面，她只決定下一步（不寫進聊天紀錄、不用人設）
-        if (String(text || "").startsWith("[AUTO]")) return json(await autoStep(frames));
         const chatOpts = { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake"), image: img, frames, heard: body.heard };
         // App 要邊收邊念（stream）：一行一個 JSON —— {say} 寫好的一句、{searching, say} 開始上網查時先講的一句、最後 {done}
         if (req.method === "POST" && body.stream) return streamChat(text, chatOpts);
