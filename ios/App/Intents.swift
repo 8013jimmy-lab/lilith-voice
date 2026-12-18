@@ -1,77 +1,8 @@
-// 給「捷徑」用的動作：輸入文字，回傳Isla 念的聲音檔
+// 給「捷徑」用的動作（「Vesper 通知念」；「Vesper 看著回答」在 ScreenWatch.swift）和捷徑播她聲音用的工具
 import AppIntents
 import AVFoundation
 import UIKit
 import UserNotifications
-import UniformTypeIdentifiers
-
-struct SpeakIntent: AppIntent {
-    static let title: LocalizedStringResource = "Vesper 說話"
-    static let description = IntentDescription("在手機上用 Vesper 的聲音念出文字，回傳聲音檔。")
-    static let openAppWhenRun: Bool = false
-
-    @Parameter(title: "文字")
-    var text: String
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("用 Vesper 的聲音念 \(\.$text)")
-    }
-
-    func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { throw VoiceError.badOutput("捷徑給的文字是空的（「文字」欄選錯變數了嗎？）") }
-        // 捷徑通常在背景呼叫：這時不能用 GPU
-        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
-        let r = try await Isla.shared.speak(clean, background: !active)
-        return .result(value: IntentFile(fileURL: r.url, filename: "isla.wav", type: .wav))
-    }
-}
-
-/// 念出來就馬上往下走：聲音在背景繼續播，捷徑可以同時「顯示結果」當字幕。
-/// 需要在 Xcode 開 Background Modes → Audio；AudioPlaybackIntent 讓系統准許它在背景開始播放。
-struct SpeakAndPlayIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "Vesper 念出來"
-    static let description = IntentDescription("用 Vesper 的聲音念出文字並直接播放，不等播完就繼續下一個動作（可以同時顯示字幕）。")
-    static let openAppWhenRun: Bool = false
-
-    @Parameter(title: "文字")
-    var text: String
-
-    @Parameter(title: "等她講完", default: false)
-    var waitUntilDone: Bool
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("用 Vesper 的聲音念出來 \(\.$text)") {
-            \.$waitUntilDone
-        }
-    }
-
-    func perform() async throws -> some IntentResult {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { throw VoiceError.badOutput("捷徑給的文字是空的（「文字」欄選錯變數了嗎？）") }
-        let t0 = Date()
-        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
-        let r = try await Isla.shared.speak(clean, background: !active)
-        let tp = Date()
-        do {
-            try await IslaPlayer.shared.play(r.url)
-            SpeedLog.add("念出來", start: t0, "\(r.timing)・開始播 \(SpeedLog.secs(tp)) 秒")
-        } catch {
-            // 背景搶不到聲音（例如 YouTube Music 正在播）→ 改用通知音效念（這時通知是有聲音的）
-            print("[Isla] 直接播放失敗：\(error)，改用一則通知的音效")
-            let secs = try await NotifySound.post(r.samples, sr: r.sr, text: clean)
-            SpeedLog.add("念出來（改用通知）", start: t0, "\(r.timing)・發通知 \(SpeedLog.secs(tp)) 秒")
-            if waitUntilDone { try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000)) }
-            return .result()
-        }
-        // 開著遊戲（例如寶可夢）時通知音效會被吃掉，用這個直接播；等她講完再讓捷徑往下（免得馬上又開始聽寫）
-        if waitUntilDone {
-            let secs = Double(r.samples.count) / Double(max(r.sr, 1))
-            try? await Task.sleep(nanoseconds: UInt64((secs + 0.4) * 1_000_000_000))
-        }
-        return .result()
-    }
-}
 
 /// 在背景播放 Isla 的聲音（播完自動把音樂還給其他 App）
 @MainActor
@@ -348,49 +279,11 @@ enum NotifySound {
     }
 }
 
-/// 只傳一則文字通知（不出聲念），通知是從 Vesper App 發的，所以會顯示她的圖示、也吃 Vesper 專注模式的允許清單
-struct MessageIntent: AppIntent {
-    static let title: LocalizedStringResource = "Vesper 傳訊息"
-    static let description = IntentDescription("讓 Vesper 傳一則文字通知給你，不念出來。")
-    static let openAppWhenRun: Bool = false
-
-    @Parameter(title: "文字")
-    var text: String
-
-    @Parameter(title: "響提示音", default: false)
-    var withSound: Bool
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("Vesper 傳訊息 \(\.$text)") {
-            \.$withSound
-        }
-    }
-
-    func perform() async throws -> some IntentResult {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { throw VoiceError.badOutput("捷徑給的文字是空的（「文字」欄選錯變數了嗎？）") }
-        let content = UNMutableNotificationContent()
-        content.title = "Vesper"
-        content.body = clean
-        if withSound { content.sound = .default }
-        content.threadIdentifier = "vesper-message"
-        try await UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: "msg-\(Int(Date().timeIntervalSince1970 * 1000))", content: content, trigger: nil))
-        return .result()
-    }
-}
-
 struct IslaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: SpeakIntent(), phrases: ["用 \(.applicationName) 說話"],
-                    shortTitle: "Vesper 說話", systemImageName: "waveform")
         AppShortcut(intent: NotifySpeakIntent(), phrases: ["用 \(.applicationName) 通知念"],
                     shortTitle: "Vesper 通知念", systemImageName: "bell.badge")
-        AppShortcut(intent: MessageIntent(), phrases: ["用 \(.applicationName) 傳訊息"],
-                    shortTitle: "Vesper 傳訊息", systemImageName: "message")
         AppShortcut(intent: WatchAskIntent(), phrases: ["用 \(.applicationName) 看著回答"],
                     shortTitle: "Vesper 看著回答", systemImageName: "eye")
-        AppShortcut(intent: SpeakAndPlayIntent(), phrases: ["用 \(.applicationName) 念出來"],
-                    shortTitle: "Vesper 念出來", systemImageName: "speaker.wave.2")
     }
 }
