@@ -158,33 +158,92 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     /// 問她、念出回答、做她要做的事。出錯回傳 false
+    /// 邊收邊念：網站寫好一句就先換聲、先念，後面的邊念邊換；她要上網查時先講一句「我查一下」
     private func answer(_ text: String, id: UUID) async -> Bool {
         phase = .thinking
+        zh = ""
         Isla.shared.preloadSoon(background: false)
+        let q = SpeechQueue()
+        // 收到整份回覆前，字幕跟著念到哪裡；收到之後字幕就是整段
+        let speaker = Task { await self.speakQueue(q, id: id) { piece, filler in
+            guard !q.gotReply else { return }
+            if filler || q.fillerShown { self.said = piece; q.fillerShown = filler }
+            else { self.said = self.said.isEmpty ? piece : SpeechQueue.join(self.said, piece) }
+        } }
         do {
-            let json = try await ScreenWatch.ask(text)
-            var reply = (json["text"] as? String) ?? ""
-            // 鬧鐘、提醒、行事曆先真的做，做不成就改口，不能嘴上說好
-            if let r = await PhoneActions.run(json, reply: reply) {
-                note = r.note
-                if let s = r.say { reply = s }
-            }
-            said = reply
-            zh = ""
-            if !reply.isEmpty {
-                // 翻譯和換聲同時跑，不拖慢她開口
-                Task { [reply] in
-                    let z = await ScreenWatch.translate(reply)
-                    if self.said == reply { self.zh = z }
+            let json = try await ScreenWatch.askStream(text) { ev in
+                switch ev {
+                case .say(let s): q.add(s)
+                case .searching(let s): if q.isIdle { q.add(s, cacheable: true) }
                 }
-                await say(reply, cacheable: false, id: id)
             }
+            let full = (json["text"] as? String) ?? ""
+            var rest = (json["rest"] as? String) ?? full
+            var display = full
+            // 鬧鐘、提醒、行事曆真的去做，做不成就改口，不能嘴上說好（已經念出去的收不回，就接著改口）
+            if let r = await PhoneActions.run(json, reply: full) {
+                note = r.note
+                if let s = r.say {
+                    q.dropWaiting()
+                    rest = s
+                    display = q.saidAny ? SpeechQueue.join(q.saidText, s) : s
+                }
+            }
+            q.add(rest)
+            q.finish()
+            q.gotReply = true
+            said = display
+            zh = ""
+            if !display.isEmpty {
+                // 翻譯和念同時跑，不拖慢她開口
+                Task { [display] in
+                    let z = await ScreenWatch.translate(display)
+                    if self.said == display { self.zh = z }
+                }
+            }
+            await speaker.value
             await act(json)
             return true
         } catch {
+            q.dropWaiting()
+            q.finish()
+            await speaker.value
             note = error.localizedDescription
             return false
         }
+    }
+
+    /// 一段一段念：一段換好聲就播，播的時候換下一段。onStart(那段話, 是不是「我查一下」)：開始念那段時呼叫
+    private func speakQueue(_ q: SpeechQueue, id: UUID, onStart: @escaping (String, Bool) -> Void) async {
+        let prep = Task {
+            while let item = await q.next() {
+                let (text, cacheable) = item
+                guard !Task.isCancelled, self.sessionID == id else { break }
+                if !(cacheable && q.saidAny) { self.phase = .speaking }
+                self.voicing = true
+                let url = try? await self.voice(text, cacheable: cacheable)
+                self.voicing = false
+                if let url { q.ready.append((text, url, cacheable)) }
+                else if !cacheable { self.note = "念不出來：換聲失敗" }
+            }
+            q.prepDone = true
+        }
+        while true {
+            if Task.isCancelled || sessionID != id { break }
+            if !q.ready.isEmpty {
+                let (text, url, filler) = q.ready.removeFirst()
+                // 查完的話已經好了，「我查一下」還沒開口就不念了
+                if filler && !q.ready.isEmpty { continue }
+                q.markSaid(text, filler: filler)
+                onStart(text, filler)
+                print("[Talk] 念：「\(text.prefix(30))」")
+                do { try await play(url, id: id) } catch { note = "念不出來：\(error.localizedDescription)" }
+                continue
+            }
+            if q.prepDone { break }
+            try? await Task.sleep(nanoseconds: 30_000_000)
+        }
+        prep.cancel()
     }
 
     /// 字幕多留 12 秒；期間開始新的對話就不管它
@@ -254,6 +313,15 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             if !greeting { spoken[text] = Date() }
             print("[Talk] 念：「\(text.prefix(30))」")
+            try await play(url, id: id)
+        } catch {
+            note = "念不出來：\(error.localizedDescription)"
+        }
+    }
+
+    /// 播一個聲音檔，播完（或被停）才回來
+    private func play(_ url: URL, id: UUID) async throws {
+        do {
             // 設模式、讀聲音檔都在聲音執行緒上做，主執行緒只負責按播放
             try await AudioSess.useOffMain(.playAndRecord, options: Self.talkOptions, by: "Talk 念話")
             let ref = try await AudioQ.run { () throws -> AudioRef<AVAudioPlayer> in
@@ -281,7 +349,9 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             if !Task.isCancelled { await withCheckedContinuation { c in playDone = c } }
         } catch {
-            note = "念不出來：\(error.localizedDescription)"
+            meter?.invalidate(); meter = nil
+            level = 0
+            throw error
         }
         meter?.invalidate(); meter = nil
         level = 0
@@ -629,5 +699,55 @@ enum AudioSess {
 
     nonisolated private static func name(_ c: AVAudioSession.Category) -> String {
         c.rawValue.replacingOccurrences(of: "AVAudioSessionCategory", with: "")
+    }
+}
+
+/// 邊收邊念的排隊：網站送來的句子 → 換好聲的聲音檔 → 依序播
+@MainActor
+final class SpeechQueue {
+    private var waiting: [(String, Bool)] = []   // 還沒換聲的（文字, 能不能存起來）
+    private var closed = false
+    var ready: [(String, URL, Bool)] = []        // 換好聲、等著播的（文字, 檔案, 是不是「我查一下」）
+    var prepDone = false
+    private(set) var saidText = ""               // 已經開口念的（不含「我查一下」）
+    var saidAny: Bool { !saidText.isEmpty }
+    var fillerShown = false                      // 字幕現在是「我查一下」
+    var gotReply = false                         // 整份回覆收到了
+
+    /// 還沒開始念、也沒有在等的句子：這時候才需要先講「我查一下」
+    var isIdle: Bool { waiting.isEmpty && ready.isEmpty && !saidAny }
+
+    func add(_ text: String, cacheable: Bool = false) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { waiting.append((t, cacheable)) }
+    }
+    func finish() { closed = true }
+    /// 還沒換聲的都不要了（例如鬧鐘沒設成，要改口）
+    func dropWaiting() { waiting.removeAll() }
+
+    func markSaid(_ text: String, filler: Bool) {
+        if !filler { saidText = saidText.isEmpty ? text : Self.join(saidText, text) }
+    }
+
+    /// 下一段要換聲的話：一般的句子有幾句就一起拿（少換幾次聲），「我查一下」單獨一段。都念完了回 nil
+    func next() async -> (String, Bool)? {
+        while waiting.isEmpty {
+            if closed || Task.isCancelled { return nil }
+            try? await Task.sleep(nanoseconds: 30_000_000)
+        }
+        let first = waiting.removeFirst()
+        if first.1 { return first }
+        var text = first.0
+        while let n = waiting.first, !n.1 {
+            text = Self.join(text, n.0)
+            waiting.removeFirst()
+        }
+        return (text, false)
+    }
+
+    /// 英文句子中間空一格，中文直接接
+    static func join(_ a: String, _ b: String) -> String {
+        guard let last = a.last, let head = b.first else { return a + b }
+        return (last.isASCII && head.isASCII) ? a + " " + b : a + b
     }
 }

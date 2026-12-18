@@ -71,16 +71,16 @@ enum ScreenWatch {
         zh.isEmpty ? text : text + "\n" + zh
     }
 
-    /// 帶著最近的畫面問 Vesper；回傳 /api/chat 的整份 JSON
-    static func ask(_ text: String, ctx: String = "") async throws -> [String: Any] {
+    /// 準備問 Vesper 的請求：他的話、最近的畫面、影片聲音
+    private static func makeRequest(_ text: String, ctx: String, stream: Bool) async throws -> (req: URLRequest, frames: Int, info: String) {
         let s = Settings.shared
         guard !s.password.isEmpty, let url = URL(string: s.siteURL.trimmingCharacters(in: .whitespaces) + "/api/chat") else {
             throw VoiceError.badOutput("Vesper App 裡還沒填網站密碼")
         }
-        let t0 = Date()
         let frames = ScreenShared.recentFrames()
         var body: [String: Any] = ["text": text]
         if !ctx.isEmpty { body["ctx"] = ctx }   // 主捷徑原本放在網址 &ctx= 的東西
+        if stream { body["stream"] = true }
         var heardInfo = "沒開直播"
         if !frames.isEmpty {
             body["frames"] = frames.map { ["data": $0.0.base64EncodedString(), "ago": Int($0.1.rounded())] }
@@ -92,20 +92,65 @@ enum ScreenWatch {
                 heardInfo = "畫面 \(frames.count) 張・聽影片 \(SpeedLog.secs(th)) 秒"
             }
         }
-        let tr = Date()
         var req = URLRequest(url: url, timeoutInterval: 45)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.setValue(s.password, forHTTPHeaderField: "x-password")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return (req, frames.count, heardInfo)
+    }
+
+    /// 帶著最近的畫面問 Vesper；回傳 /api/chat 的整份 JSON
+    static func ask(_ text: String, ctx: String = "") async throws -> [String: Any] {
+        let t0 = Date()
+        let (req, frameCount, heardInfo) = try await makeRequest(text, ctx: ctx, stream: false)
+        let tr = Date()
         let (data, resp) = try await URLSession.shared.data(for: req)
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
             throw VoiceError.badOutput("Vesper 網站回錯誤：\(json["error"] as? String ?? "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)")")
         }
         var out = json
-        out["watched"] = frames.count   // 這次附了幾張畫面（0 = 沒在廣播）
+        out["watched"] = frameCount   // 這次附了幾張畫面（0 = 沒在廣播）
         SpeedLog.add("看著回答", start: t0, "\(heardInfo)・網站回覆 \(SpeedLog.secs(tr)) 秒")
+        return out
+    }
+
+    enum StreamEvent {
+        case say(String)         // 她寫好的一句，可以先念
+        case searching(String)   // 她開始上網查：先講這句（固定幾句，換好的聲音會存起來）
+    }
+
+    /// 邊收邊念版：網站寫好一句就先交給 onEvent，最後回傳整份 JSON。
+    /// JSON 裡的 rest 是還沒送過、要接著念的部分（舊版網站沒有 rest，就是整段一次回）
+    @MainActor static func askStream(_ text: String, onEvent: @MainActor (StreamEvent) -> Void) async throws -> [String: Any] {
+        let t0 = Date()
+        let (req, frameCount, heardInfo) = try await makeRequest(text, ctx: "", stream: true)
+        let tr = Date()
+        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        var done: [String: Any]?
+        var first: Date?
+        var searched = false
+        for try await line in bytes.lines {
+            guard let d = line.data(using: .utf8),
+                  let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
+            if let e = obj["error"] as? String { throw VoiceError.badOutput("Vesper 網站回錯誤：\(e)") }
+            guard code == 200 else { break }
+            if let s = obj["say"] as? String, !s.isEmpty {
+                if obj["searching"] as? Bool == true { searched = true; onEvent(.searching(s)) }
+                else { if first == nil { first = Date() }; onEvent(.say(s)) }
+                continue
+            }
+            if let d = obj["done"] as? [String: Any] { done = d; break }
+            if obj["text"] != nil { done = obj; break }   // 舊版網站：整份 JSON 一次回
+        }
+        guard var out = done else {
+            throw VoiceError.badOutput(code == 200 ? "Vesper 網站沒有回完" : "Vesper 網站回錯誤：HTTP \(code)")
+        }
+        out["watched"] = frameCount
+        let firstInfo = first.map { "・第一句 \(SpeedLog.secs(tr, $0)) 秒" } ?? ""
+        SpeedLog.add("看著回答", start: t0, "\(heardInfo)・網站回覆 \(SpeedLog.secs(tr)) 秒\(firstInfo)\(searched ? "・有上網查" : "")")
         return out
     }
 }
