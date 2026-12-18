@@ -150,8 +150,20 @@ enum MorningBrief {
 
     // MARK: 行事曆、提醒事項
 
+    /// 捷徑 B（看著回答）和 App 裡叫她時沒帶 ctx：自己讀手機行事曆（今天起 7 天）和今天到期的提醒事項，
+    /// 她就答得出「今天／明天要幹嘛」。沒有行事曆權限就不帶（App 裡叫她設一次鬧鐘會先問權限）
+    nonisolated static func phoneCtx() async -> String {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return "" }
+        async let events = eventLines()
+        async let todos = reminderTitles()
+        var lines = await events
+        let rs = await todos
+        if !rs.isEmpty { lines.append("今天到期的提醒事項：" + rs.prefix(8).joined(separator: "、")) }
+        return lines.isEmpty ? "接下來 7 天手機行事曆都沒有行程" : lines.joined(separator: "\n")
+    }
+
     /// 跟捷徑一樣一行一個「yyyy-MM-dd HH:mm 標題」（台北時間），伺服器會挑出今天的
-    nonisolated private static func eventLines() async -> [String] {
+    nonisolated static func eventLines() async -> [String] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
             print("[早安] 沒有讀行事曆的權限")
             return []
@@ -181,7 +193,7 @@ enum MorningBrief {
             }
     }
 
-    nonisolated private static func reminderTitles() async -> [String] {
+    nonisolated static func reminderTitles() async -> [String] {
         guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
             print("[早安] 沒有讀提醒事項的權限")
             return []

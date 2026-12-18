@@ -7,10 +7,10 @@
   - 用 YouTube Music（他有 YouTube Premium，沒廣告）
 
 ## 還沒做完
-- [ ] 捷徑的 📅 行程動作
+- [x] 捷徑的 📅 行程動作（12/18：捷徑 B 和 App 裡叫她會自己讀手機行事曆）
 - [ ] IG（複製文字＋打開 IG）
 - [ ] Gmail / Google 雲端硬碟
 - [ ] 唱《路過人間》（sing.sh → Applio → mix.sh）
 - [ ] 加到主畫面的網頁 App
-- [ ] 刪掉 LINE 區塊裡測試用的「快速查看」
+- [ ] 刪掉 LINE 區塊裡測試用的「快速查看」（在手機的主捷徑裡，不在 App 程式碼）
 - [ ] 確認 Netlify 的 GEMINI_MODEL 要不要刪

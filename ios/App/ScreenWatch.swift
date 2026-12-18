@@ -80,7 +80,10 @@ enum ScreenWatch {
         }
         let frames = ScreenShared.recentFrames()
         var body: [String: Any] = ["text": text]
-        if !ctx.isEmpty { body["ctx"] = ctx }   // 主捷徑原本放在網址 &ctx= 的東西
+        // 沒給 ctx 就自己讀手機的行程，問她「今天／明天有什麼」才答得出來
+        var useCtx = ctx
+        if useCtx.isEmpty { useCtx = await MorningBrief.phoneCtx() }
+        if !useCtx.isEmpty { body["ctx"] = useCtx }   // 主捷徑原本放在網址 &ctx= 的東西
         if stream { body["stream"] = true }
         var heardInfo = "沒開直播"
         if !frames.isEmpty {
