@@ -162,11 +162,10 @@ struct WatchAskIntent: AudioPlaybackIntent {
         if clean.isEmpty && ScreenShared.recentFrames().isEmpty {
             throw VoiceError.badOutput("還沒開始螢幕廣播：控制中心長按錄影鍵，選 Vesper，按開始廣播")
         }
-        if speak {
-            // 等網站回話的這段時間，順便把換聲模型載好
-            let active = await MainActor.run { UIApplication.shared.applicationState == .active }
-            Isla.shared.preloadSoon(background: !active)
-        }
+        // 等網站回話的這段時間，順便把換聲模型載好。
+        // 不念的時候也載：捷徑下一步「Vesper 通知念」會用到，隔很久沒用時可以省掉載入的那 0.6 秒
+        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+        Isla.shared.preloadSoon(background: !active)
         var json = try await ScreenWatch.ask(clean, ctx: ctx.trimmingCharacters(in: .whitespacesAndNewlines))
         let reply = json["text"] as? String ?? ""
         if autoSwipe, json["action"] as? String == "swipe", let cmd = json["command"] as? String, !cmd.isEmpty {
