@@ -49,8 +49,9 @@ final class VoiceEngine {
     private var dftCos: [Float] = []     // [1024 * 513]，已乘上 Hann 窗
     private var dftSin: [Float] = []
     private var loaded: [String: MLModel] = [:]
-    /// 是不是從捷徑在背景叫的（只影響神經引擎開關和速度紀錄的標示）。
-    /// 前景、背景現在都用 CPU，所以換模式不用清掉已載入的模型，不會每次重新載入
+    /// 現在是不是在背景（捷徑、鎖定螢幕）。
+    /// 前景：音色模型用 GPU（量過 GPU 0.8 秒、CPU 2.1 秒）；背景 iOS 不讓用 GPU，全部用 CPU。
+    /// GPU 版和 CPU 版分開記，前景背景換來換去不會把對方丟掉
     var background = false
     private var loadOrder: [String] = []
     private var index: [Float] = []      // [indexN * dim]
@@ -111,7 +112,7 @@ final class VoiceEngine {
 
     /// 16kHz 單聲道的聲音 → Isla 的聲音（取樣率 config.sr）
     func convert(_ audio16: [Float], indexRate: Float = 0.75, pitchShift: Double = 0) throws -> [Float] {
-        usedModels.removeAll(); usedANE.removeAll(); stageRun.removeAll(); stageLoad.removeAll()
+        usedModels.removeAll(); usedANE.removeAll(); usedGPU = false; stageRun.removeAll(); stageLoad.removeAll()
         convertStart = Date()
         defer { convertEnd = Date() }
         let maxLen = maxSeconds * Self.sr16
@@ -184,15 +185,19 @@ final class VoiceEngine {
         let har = Self.harmonic(f0T, config)
         let noise = Self.gaussArray(config.inter * T)
 
+        let vin = try voiceInput(phone: phone, pitch: pitch, len: pLen, noise: noise, har: har, T: T, d: d)
+        let onGPU = useGPU(voiceURL)
         let voice = try model(voiceURL, function: "s\(sec)")
         t0 = Date()
-        let out = try voice.prediction(from: try Self.provider([
-            "phone": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: phone, shape: [1, T, d])),
-            "pitch": MLFeatureValue(shapedArray: MLShapedArray<Int32>(scalars: pitch, shape: [1, T])),
-            "lengths": MLFeatureValue(shapedArray: MLShapedArray<Int32>(scalars: [Int32(pLen)], shape: [1])),
-            "noise": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: noise, shape: [1, config.inter, T])),
-            "har": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: har, shape: [1, 1, T * config.upp])),
-        ]))
+        let out: MLFeatureProvider
+        do { out = try voice.prediction(from: vin) }
+        catch let error where onGPU {
+            // GPU 跑失敗（例如換聲到一半 App 被切到背景）：這次改用 CPU 重跑
+            print("[Isla] GPU 音色失敗，改用 CPU：\(error)")
+            gpuFails += 1
+            usedGPU = false
+            out = try cpuModel(voiceURL, function: "s\(sec)").prediction(from: vin)
+        }
         stageRun["音色", default: 0] += Date().timeIntervalSince(t0)
         print("[Isla] 音色 \(String(format: "%.1f", Date().timeIntervalSince(t0))) 秒")
         guard let av = out.featureValue(for: "audio")?.multiArrayValue else { throw VoiceError.badOutput("audio") }
@@ -254,10 +259,11 @@ final class VoiceEngine {
     /// 上一次換聲用到的模型，和其中用神經引擎的（速度紀錄要標）
     private var usedModels: Set<String> = []
     private var usedANE: Set<String> = []
+    private var usedGPU = false
 
     /// 現在用哪種晶片：前景 CPU；背景預設 CPU，開了神經引擎就標幾個模型用了神經引擎
     var unitsName: String {
-        guard background else { return "前景 CPU" }
+        guard background else { return usedGPU ? "前景 音色 GPU" : "前景 CPU" }
         if usedANE.isEmpty { return "背景 CPU" }
         return usedANE.count == usedModels.count ? "背景 神經引擎" : "背景 神經引擎 \(usedANE.count)/\(usedModels.count)"
     }
@@ -318,8 +324,14 @@ final class VoiceEngine {
         background && Settings.shared.useANE && Self.aneOK.contains(base)
     }
 
+    /// 前景時音色用 GPU。其他兩個模型本來就快（0.1～0.5 秒），留在 CPU，省記憶體也少一次載入
+    private func useGPU(_ url: URL) -> Bool { !background && gpuFails < 2 && url == voiceURL }
+    /// GPU 失敗幾次了（例如換聲到一半剛好切到背景）。失敗兩次，這次開 App 之後就都用 CPU
+    private var gpuFails = 0
+
     private func cacheKey(_ url: URL, _ function: String) -> String {
         let base = url.lastPathComponent + "/" + function
+        if useGPU(url) { return base + "/gpu" }
         return base + (useANE(base) ? "/ane" : "/cpu")
     }
 
@@ -332,9 +344,11 @@ final class VoiceEngine {
 
     private func model(_ url: URL, function: String) throws -> MLModel {
         let base = url.lastPathComponent + "/" + function
-        let ane = useANE(base)
+        let gpu = useGPU(url)
+        let ane = !gpu && useANE(base)
         usedModels.insert(url.lastPathComponent)
         if ane { usedANE.insert(url.lastPathComponent) }
+        if gpu { usedGPU = true }
         let key = cacheKey(url, function)
         if let m = loaded[key] {
             // 最近用過的排到最後，最久沒用的先丟
@@ -343,20 +357,60 @@ final class VoiceEngine {
             return m
         }
         let cfg = MLModelConfiguration()
-        // 前景、背景都用 CPU：量過 GPU 沒比較快，還偶爾卡很久，而且兩種混用會一直重新載入。
+        // 前景的音色用 GPU；其他用 CPU。
         // 開了神經引擎開關、而且這個模型準備成功過，背景才用神經引擎
-        cfg.computeUnits = ane ? .cpuAndNeuralEngine : .cpuOnly
+        cfg.computeUnits = gpu ? .cpuAndGPU : (ane ? .cpuAndNeuralEngine : .cpuOnly)
         cfg.functionName = function
         let t = Date()
         print("[Isla] 載入 \(key)…")
-        let m = try MLModel(contentsOf: url, configuration: cfg)
+        let m: MLModel
+        do { m = try MLModel(contentsOf: url, configuration: cfg) }
+        catch let error where gpu {
+            // GPU 版載不起來：這次改載 CPU 版
+            print("[Isla] GPU 載入失敗，改用 CPU：\(error)")
+            gpuFails += 1
+            usedGPU = false
+            return try cpuModel(url, function: function)
+        }
+        // GPU 第一次跑會先花幾秒準備（之前看過一次 9.5 秒），載入時先空跑一次，真的換聲就不用等
+        if gpu, let sec = Int(function.dropFirst()) { try? warmVoice(m, sec: sec) }
         stageLoad[stageName(url), default: 0] += Date().timeIntervalSince(t)
         print("[Isla] 載入 \(key) 完成，\(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
         loaded[key] = m
         loadOrder.append(key)
-        // 最多同時留 6 個（兩種長度各三個模型），省記憶體
-        while loadOrder.count > 6 { loaded.removeValue(forKey: loadOrder.removeFirst()) }
+        // 最多同時留 8 個（兩種長度各三個 CPU 模型，加上前景兩個 GPU 音色），省記憶體
+        while loadOrder.count > 8 { loaded.removeValue(forKey: loadOrder.removeFirst()) }
         return m
+    }
+
+    /// GPU 出問題時拿 CPU 版（暫時當作在背景）
+    private func cpuModel(_ url: URL, function: String) throws -> MLModel {
+        let was = background
+        background = true
+        defer { background = was }
+        return try model(url, function: function)
+    }
+
+    /// 音色模型的輸入（真的換聲和空跑共用）
+    private func voiceInput(phone: [Float], pitch: [Int32], len: Int, noise: [Float], har: [Float], T: Int, d: Int) throws -> MLFeatureProvider {
+        try Self.provider([
+            "phone": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: phone, shape: [1, T, d])),
+            "pitch": MLFeatureValue(shapedArray: MLShapedArray<Int32>(scalars: pitch, shape: [1, T])),
+            "lengths": MLFeatureValue(shapedArray: MLShapedArray<Int32>(scalars: [Int32(len)], shape: [1])),
+            "noise": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: noise, shape: [1, config.inter, T])),
+            "har": MLFeatureValue(shapedArray: MLShapedArray<Float>(scalars: har, shape: [1, 1, T * config.upp])),
+        ])
+    }
+
+    /// 用全是 0 的輸入空跑一次 GPU 音色模型
+    private func warmVoice(_ m: MLModel, sec: Int) throws {
+        let T = sec * 100
+        let t = Date()
+        _ = try m.prediction(from: try voiceInput(phone: [Float](repeating: 0, count: T * dim),
+                                                  pitch: [Int32](repeating: 1, count: T), len: T,
+                                                  noise: [Float](repeating: 0, count: config.inter * T),
+                                                  har: [Float](repeating: 0, count: T * config.upp), T: T, d: dim))
+        print("[Isla] GPU 音色 s\(sec) 空跑 \(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
     }
 
     private static func provider(_ d: [String: MLFeatureValue]) throws -> MLFeatureProvider {

@@ -1,5 +1,6 @@
 // 把文字變成Isla 的聲音檔：底聲 → 換聲 → 整理 → WAV
 import Foundation
+import UIKit
 
 actor Isla {
     static let shared = Isla()
@@ -17,15 +18,23 @@ actor Isla {
     }
 
     /// 先把模型載入記憶體，第一句就不會等太久
-    func warmUp() throws { try preload(background: false) }
+    func warmUp() async throws { try await preload(background: false) }
+
+    /// 真的在背景嗎：呼叫的人說在背景，或 App 現在不在前景（例如鎖定時用耳機叫她）。
+    /// 在前景才用 GPU，背景 iOS 不讓用 GPU
+    private static func inBackground(_ caller: Bool) async -> Bool {
+        if caller { return true }
+        return await MainActor.run { UIApplication.shared.applicationState != .active }
+    }
 
     /// 把上次用的長度的模型先載好。捷徑一開始就叫，跟等網站、等底聲同時進行
-    func preload(background: Bool) throws {
+    func preload(background: Bool) async throws {
+        let bg = await Self.inBackground(background)
         let e = try loadEngine()
-        e.background = background
+        e.background = bg
         let t = Date()
         try e.preload()
-        print("[Isla] 先載入模型 \(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
+        print("[Isla] 先載入模型 \(String(format: "%.1f", Date().timeIntervalSince(t))) 秒（\(bg ? "背景 CPU" : "前景 GPU")）")
     }
 
     /// 捷徑一開始呼叫：在旁邊先載模型，不擋住後面的事
@@ -56,7 +65,8 @@ actor Isla {
         let t1 = Date()
         let base = try await baseTask
         let t2 = Date()
-        return try await finish(base, background: background, t0: t0, t1: t1, t2: t2)
+        let bg = await Self.inBackground(background)
+        return try await finish(base, background: bg, t0: t0, t1: t1, t2: t2)
     }
 
     private func finish(_ base: [Float], background: Bool, t0: Date, t1: Date, t2: Date) throws -> Result {
