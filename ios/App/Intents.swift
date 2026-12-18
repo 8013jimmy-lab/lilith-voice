@@ -70,7 +70,8 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
         }
         do {
             // 耳機待命開著時，音訊模式是它的（還在聽名字、接耳機按鍵），不要換掉
-            if !Wake.shared.wanted {
+            // 已經是這個模式就不再設一次：重設會讓聲音路線重來，別的 App 的音樂會頓一下
+            if !(session.category == .playback && session.mode == .spokenAudio && session.categoryOptions == [.duckOthers]) {
                 try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             }
             try session.setActive(true)
