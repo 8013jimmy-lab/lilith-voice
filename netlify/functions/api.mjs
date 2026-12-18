@@ -3,6 +3,7 @@
 //           GEMINI_API_KEY（聊天用）、GEMINI_MODEL（選填，預設 gemini-3.5-flash-lite）
 import { getStore } from "@netlify/blobs";
 import { edgeSpeak } from "../lib/edge-tts.mjs";
+import { LIBRARY } from "../lib/playlists.mjs";
 
 const store = () => getStore("lilith");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -695,6 +696,10 @@ async function chat(text, opts = {}) {
   const traitArr = ((await store().get("traits", { type: "json" })) || []).filter((x) => x.trait);
   const fmtLv = (groups) => groups.map(([l, v]) => `［${l}］\n- ${v.join("\n- ")}`).join("\n");
   const persona = (await getPersona()) + (traitArr.length ? `\n\n【你自己（他一點一點幫你補上的，比上面的設定新，衝突時以這裡為準）】\n${fmtLv(byLevel(traitArr, "trait"))}` : "");
+  // 他全部的歌單（分好類），放在快取的前段：每次都帶著，但很少變
+  const library = EN
+    ? `\n\n【His whole music library (from his YouTube Music playlists, sorted by category; title／artist)】\n${LIBRARY}\nWhen he asks you to play or recommend music, "play something I like", or music for a mood (sad, calm, sleep, study, energetic), pick from the matching category here. Don't bring it up unprompted and never read the list out.`
+    : `\n\n【他全部的歌單（從他 YouTube Music 歌單整理、分好類；歌名／歌手）】\n${LIBRARY}\n他要你放歌、推薦歌、說「放我喜歡的」，或要某種心情的歌（難過、安靜、睡前、讀書、有精神）時，從對應的類別挑；標「已下架」的不要選。不用主動提起，也不要整串念出來。`;
   const memArr = ((await store().get("memory", { type: "json" })) || []).filter((m) => m.fact);
   // 按需回想：背景、習慣一直帶著（放在快取裡）；喜好、雜事只挑跟現在聊的有關的，加上最近幾條
   const core = memArr.filter((m) => ["背景", "習慣"].includes(m.level));
@@ -716,7 +721,7 @@ async function chat(text, opts = {}) {
       (heard ? `\n影片裡聽到的（自動轉文字，可能有錯）：${heard}` : "") +
       `\n他要換下一支或回上一支 Reels，或叫你往上滑、往下滑（Threads 也一樣）時，用 swipe 工具：往上滑 = next，往下滑 = prev。他說「暫停影片」「播放影片」（有講到影片）時，用 swipe 工具 command=prev：它會點一下影片，點一次暫停、再點一次播放。只說「暫停」「播放」「停一下」「繼續播」、沒講影片時，照原本用 media 控制音樂。` +
       `\n他在玩寶可夢 GO、要你點地圖上的寶可夢時：看最後一張畫面，找出寶可夢（不是補給站、道館或他自己的角色），用 swipe 工具 command=tap，x、y 是那隻寶可夢中心在畫面裡的位置（0～1，左上角是 0,0）。有好幾隻就挑離角色最近的。看不到寶可夢就跟他說。進入抓捕畫面後他說丟球，就用 command=throw。`;
-  const system = persona + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + timetableRule() + briefRule + screenRule;
+  const system = persona + library + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + timetableRule() + briefRule + screenRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   const main = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const backup = process.env.GEMINI_FALLBACK || "gemini-3.5-flash-lite";
@@ -736,7 +741,7 @@ async function chat(text, opts = {}) {
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、滑 Reels、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / swipe / website / maps / app），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
-        const callOpts = { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) };
+        const callOpts = { timeout: 40000, rich: true, debug: true, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) };
         let rich = await claude(system + toolRule, contents, 1024, callOpts);
         // 保底：他明明要聽音樂，她卻只講了歌名、沒有呼叫任何動作工具時，強制再叫一次 music 工具
         const MEMO = ["remember", "shape_self", "forget"];
@@ -772,7 +777,7 @@ ${didRule}`;
         if (!reply && (mems.length || selfs.length)) reply = EN ? "Mm, I'll remember that." : "嗯，我記住了。";
         if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
       } else {
-        reply = await claude(system, contents, 300, { timeout: image || watching ? 20000 : 6000, cachePrefix: persona.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg" })) });
+        reply = await claude(system, contents, 300, { timeout: image || watching ? 20000 : 6000, cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg" })) });
       }
     } catch (e) {
       if (!isTimeout(e) || !process.env.GEMINI_API_KEY) {
