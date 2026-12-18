@@ -204,4 +204,36 @@ final class NotifyDelegate: NSObject, UNUserNotificationCenterDelegate, @uncheck
         }
         completionHandler([.sound])
     }
+
+    /// 點了通知：是「點一下就播」那種就打開它帶的網址（YouTube Music 等）
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let s = response.notification.request.content.userInfo[OpenLater.key] as? String, let url = URL(string: s) {
+            print("[Notify] 點了通知，打開 \(s)")
+            // App 剛被叫醒時馬上開別的 App 有時會被擋，等一下再開
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                await UIApplication.shared.open(url)
+            }
+        }
+        completionHandler()
+    }
+}
+
+/// 鎖定／背景時要開的網址：發一則通知，點一下就打開（舊的同類通知會被新的蓋掉）
+nonisolated enum OpenLater {
+    static let key = "openURL"
+
+    static func post(_ url: URL, title: String, music: Bool) {
+        let c = UNMutableNotificationContent()
+        c.title = "Vesper"
+        let name = title.isEmpty ? "" : (music ? "《\(title)》" : title)
+        c.body = music ? "點一下就播\(name)" : "點一下打開\(name)"
+        c.userInfo = [key: url.absoluteString]
+        c.threadIdentifier = "isla-open"
+        let req = UNNotificationRequest(identifier: "isla-open", content: c, trigger: nil)
+        UNUserNotificationCenter.current().add(req) { e in
+            print("[Notify] 背景開不了，改發通知：\(url.absoluteString) \(e.map { "失敗 \($0)" } ?? "")")
+        }
+    }
 }

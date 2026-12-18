@@ -606,7 +606,15 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         let opens = ["music", "website", "open", "maps", "app", "audio"].contains(action)
         if opens, let u = json["url"] as? String, let url = URL(string: u) {
-            await UIApplication.shared.open(url)
+            // 鎖定或在背景時 iOS 不讓 App 打開別的 App（YouTube Music 開不起來），改發一則通知，點一下就播
+            let active = UIApplication.shared.applicationState == .active
+            let ok = active ? await UIApplication.shared.open(url) : false
+            if !ok {
+                let first = (json["actions"] as? [[String: Any]])?.first
+                let kind = first?["kind"] as? String ?? action
+                let title = (json["title"] as? String) ?? (first?["title"] as? String) ?? ""
+                OpenLater.post(url, title: title, music: kind == "music")
+            }
         }
     }
 }
