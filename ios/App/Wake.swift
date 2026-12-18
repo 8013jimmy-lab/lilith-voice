@@ -138,9 +138,17 @@ final class Wake: ObservableObject {
             print("[Wake] 耳機指令 \(name) 忽略（太接近上一次或剛回到前景）")
             return
         }
+        // 她剛開口、或剛換聲音路線（耳機切到通話模式之類）時，系統常自己送一個暫停／播放過來，
+        // 不是你按的：她正在講話時這種的不算，不然她會講到一半被停掉
+        let t = Talk.shared
+        if t.speaking, now.timeIntervalSince(t.lineStartedAt) < 1.5 || now.timeIntervalSince(t.lastRouteAt) < 2 {
+            print("[Wake] 耳機指令 \(name) 忽略（她剛開口或剛換聲音路線，多半是系統自己送的）")
+            SpeedLog.add("忽略耳機指令", start: now, "\(name)：她剛開口或剛換聲音路線")
+            return
+        }
         lastPress = now
-        print("[Wake] 耳機指令 \(name)：\(Talk.shared.active ? "結束對話" : "開始對話")")
-        if Talk.shared.active { Talk.shared.stop() } else { Talk.shared.begin() }
+        print("[Wake] 耳機指令 \(name)：\(t.active ? "結束對話" : "開始對話")")
+        if t.active { t.stop(why: "耳機指令 \(name)（按了耳機，或耳機自己送的）") } else { t.begin() }
     }
 
     fileprivate func heardName() {

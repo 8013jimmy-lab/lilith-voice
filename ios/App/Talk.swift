@@ -39,6 +39,16 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// 最近念過的句子（文字 → 什麼時候念的）。同一句 10 分鐘內不會再念第二次，
     /// 不管是什麼原因又走到念的地方（例如 App 從背景回來）
     private var spoken: [String: Date] = [:]
+    /// 她這一句開始播的時間（剛開口那一下系統常會自己送耳機指令，Wake 用這個忽略）
+    private(set) var lineStartedAt = Date.distantPast
+    /// 她在講話（招呼或回答）
+    var speaking: Bool { phase == .greeting || phase == .speaking }
+    /// 播放器被系統暫停（換耳機路線之類）的時間：一陣子接不回來就算這句結束，不要卡住
+    private var stalledAt: Date?
+    private var routeObs: NSObjectProtocol?
+    /// 最近一次聲音路線改變的原因（拔耳機時不要自己接著從喇叭念）
+    private var lastRouteReason: AVAudioSession.RouteChangeReason?
+    private(set) var lastRouteAt = Date.distantPast
 
     private let greetings = ["Mm, I'm here.", "I'm right here.", "You called me?", "Here I am."]
 
@@ -73,7 +83,13 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return true
     }
 
-    func stop() {
+    /// why：為什麼停（她講到一半被停的話記到「速度紀錄」，方便查是誰停的）
+    func stop(why: String = "主畫面（點了天空或桌面）") {
+        if speaking, let p = player {
+            let at = String(format: "%.1f／%.1f 秒", p.currentTime, p.duration)
+            print("[Talk] 講到一半停下（\(at)）：\(why)")
+            SpeedLog.add("她講到一半停下", start: Date(), "\(why)，播到 \(at)")
+        }
         session?.cancel(); session = nil
         sessionID = nil
         stopListening()
@@ -173,14 +189,32 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     /// 來電、鬧鐘之類打斷：對話直接結束，不跟系統搶麥克風
     private func watchInterruptions() {
+        if routeObs == nil {
+            // 換耳機、耳機連上或斷線：記下原因，播放器被系統暫停時用來決定要不要接著念
+            routeObs = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { n in
+                let r = (n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+                MainActor.assumeIsolated {
+                    Talk.shared.lastRouteReason = r
+                    Talk.shared.lastRouteAt = Date()
+                }
+            }
+        }
         guard interruptObs == nil else { return }
         interruptObs = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
-            let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            let info = n.userInfo ?? [:]
+            let type = (info[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
             guard type == .began else { return }
+            // App 之前被暫停過才補送的「打斷」（回到 App、解鎖時會收到），不是真的有人搶聲音：不理它
+            let suspended = (info[AVAudioSessionInterruptionWasSuspendedKey] as? Bool) == true
+                || (info[AVAudioSessionInterruptionReasonKey] as? UInt) == AVAudioSession.InterruptionReason.appWasSuspended.rawValue
             MainActor.assumeIsolated {
                 guard Talk.shared.active else { return }
+                if suspended {
+                    print("[Talk] 收到補送的打斷（App 之前被暫停過），不理")
+                    return
+                }
                 print("[Talk] 被打斷（來電之類），結束對話")
-                Talk.shared.stop()
+                Talk.shared.stop(why: "被系統打斷（來電、鬧鐘、Siri 或別的 App 放聲音）")
             }
         }
     }
@@ -220,9 +254,12 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
             p.delegate = self
             player = p
             guard p.play() else { throw NSError(domain: "Vesper", code: 1, userInfo: [NSLocalizedDescriptionKey: "播放器沒有開始"]) }
+            lineStartedAt = Date()
+            stalledAt = nil
             meter = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, let p = self.player else { return }
+                    self.keepPlaying(p)
                     p.updateMeters()
                     let db = Double(p.averagePower(forChannel: 0))   // -160～0
                     let v = max(0, min(1, (db + 42) / 36))
@@ -252,8 +289,49 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return r.url
     }
 
+    /// 播放器沒播完卻停了（系統換聲音路線、切模式時會自己暫停它，而且不會通知播完）：
+    /// 從停的地方接著念。拔掉耳機那種就不從喇叭接著念，直接算這句念完，對話不會卡住
+    private func keepPlaying(_ p: AVAudioPlayer) {
+        guard !p.isPlaying, playDone != nil else { stalledAt = nil; return }
+        // 播完時 currentTime 會回到 0，那是正常結束（交給 audioPlayerDidFinishPlaying）
+        guard p.currentTime > 0, p.currentTime < p.duration - 0.05 else { return }
+        let at = String(format: "%.1f／%.1f 秒", p.currentTime, p.duration)
+        let unplugged = lastRouteReason == .oldDeviceUnavailable && Date().timeIntervalSince(lastRouteAt) < 3
+        if unplugged {
+            print("[Talk] 耳機拔掉了，這句不從喇叭接著念（\(at)）")
+            SpeedLog.add("她講到一半停下", start: Date(), "耳機拔掉或斷線，播到 \(at)")
+            p.stop()
+            finishPlay()
+            return
+        }
+        if stalledAt == nil {
+            stalledAt = Date()
+            print("[Talk] 播放器被系統暫停（\(at)），接著念｜\(AudioSess.describe())")
+            SpeedLog.add("她講到一半被系統暫停", start: Date(), "播到 \(at)，自動接著念")
+        }
+        // 一直接不回來（2 秒）：這句算了，不要整段對話卡在這裡
+        if let s = stalledAt, Date().timeIntervalSince(s) > 2 {
+            print("[Talk] 接不回來，這句先結束（\(at)）")
+            SpeedLog.add("她講到一半停下", start: Date(), "播放器被系統停掉接不回來，播到 \(at)")
+            p.stop()
+            finishPlay()
+            return
+        }
+        _ = p.play()
+    }
+
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in self.finishPlay() }
+        Task { @MainActor in
+            if !flag { SpeedLog.add("她講到一半停下", start: Date(), "聲音檔解碼失敗，沒播完") }
+            self.finishPlay()
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        Task { @MainActor in
+            SpeedLog.add("她講到一半停下", start: Date(), "聲音檔讀不了：\(error?.localizedDescription ?? "?")")
+            self.finishPlay()
+        }
     }
 
     private func finishPlay() {
