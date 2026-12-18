@@ -270,17 +270,65 @@ final class ShortcutSpeaker {
     private var playingUntil = Date()  // 目前這段大概播到什麼時候
     private let t0 = Date()
     private var firstAt: Date?
+    private var sessionAt: Date?        // 聲音要到手的時間
+    private var playErr = ""            // 直接播第一次失敗的錯誤碼
+    private var retries = 0             // 直接播重試了幾次
+    private var carry: [(String, Bool)] = []   // 第一句切開後的後半
+    private var splitDone = false
 
     init(background: Bool) {
         self.background = background
         IslaPlayer.shared.holding = true   // 段跟段之間不要把聲音還給別的 App
+        // 等網站、換聲的同時先把聲音要過來：Siri 剛聽完你說話，聲音常常還沒放開，要不到就每 0.3 秒再要一次
+        Task {
+            for _ in 0..<25 {
+                if (try? IslaPlayer.shared.activate()) != nil { self.sessionAt = Date(); return }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
         runner = Task { await self.run() }
     }
 
+    private func nextItem() async -> (String, Bool)? {
+        if !carry.isEmpty { return carry.removeFirst() }
+        return await q.next()
+    }
+
+    /// 第一句太長就在第一個逗號切開，先換前半（換聲時間跟長度差不多成正比，開口比較快）
+    private static func splitFirst(_ t: String) -> (String, String)? {
+        let c = Array(t)
+        guard c.count >= 16 else { return nil }
+        for i in 5..<(c.count - 5) where "，,、；;：:".contains(c[i]) {
+            let tail = String(c[(i + 1)...]).trimmingCharacters(in: .whitespaces)
+            return tail.isEmpty ? nil : (String(c[...i]), tail)
+        }
+        return nil
+    }
+
+    /// 直接播；要不到聲音就每 0.3 秒再試，最多約 3 秒
+    private func playRetrying(_ url: URL) async throws {
+        var last: Error?
+        for attempt in 0..<11 {
+            do { try IslaPlayer.shared.play(url); return }
+            catch {
+                last = error
+                if attempt == 0 { playErr = IslaPlayer.code(error) }
+                retries = attempt + 1
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+        throw last ?? VoiceError.badOutput("播放失敗")
+    }
+
     private func run() async {
-        while let item = await q.next() {
-            let (text, filler) = item
+        while let item = await nextItem() {
+            var text = item.0
+            let filler = item.1
             if Task.isCancelled { break }
+            if !filler && !splitDone && !failed {
+                splitDone = true
+                if let parts = Self.splitFirst(text) { text = parts.0; carry.append((parts.1, false)) }
+            }
             if failed { if !filler { leftover = SpeechQueue.join(leftover, text) }; continue }
             guard let url = try? await Self.voice(text, cacheable: filler, background: background) else { continue }
             // 查完的話已經到了，「我查一下」就不念
@@ -288,7 +336,7 @@ final class ShortcutSpeaker {
             let wait = playingUntil.timeIntervalSinceNow
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             do {
-                try IslaPlayer.shared.play(url)
+                try await playRetrying(url)
                 if firstAt == nil { firstAt = Date() }
                 q.markSaid(text, filler: filler)
                 let secs = (try? AVAudioPlayer(contentsOf: url).duration) ?? 0
@@ -314,7 +362,9 @@ final class ShortcutSpeaker {
             }
         }
         let first = firstAt.map { "・開口 \(SpeedLog.secs(t0, $0)) 秒" } ?? ""
-        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? "直接播失敗，改一次念" : "直接播")\(first)")
+        let sess = sessionAt.map { "・聲音到手 \(SpeedLog.secs(t0, $0)) 秒" } ?? "・聲音一直要不到"
+        let err = playErr.isEmpty ? "" : "・播放錯誤 \(playErr) 重試 \(retries) 次"
+        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? "直接播失敗，改一次念" : "直接播")\(first)\(sess)\(err)")
         if waitUntilDone {
             let wait = playingUntil.timeIntervalSinceNow
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }

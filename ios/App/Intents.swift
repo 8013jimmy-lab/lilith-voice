@@ -82,6 +82,25 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
     var holding = false
 
     func play(_ url: URL) throws {
+        try activate()
+        player?.stop()
+        let p = try AVAudioPlayer(contentsOf: url)
+        p.delegate = self
+        p.prepareToPlay()
+        guard p.play() else { throw VoiceError.badOutput("播放失敗") }
+        player = p
+    }
+
+    /// 錯誤碼（四個字母那種，例如 '!int' = 別人占著聲音不讓插）
+    nonisolated static func code(_ error: Error) -> String {
+        let code = (error as NSError).code
+        let fourCC = String(bytes: withUnsafeBytes(of: UInt32(truncatingIfNeeded: code).bigEndian, Array.init), encoding: .ascii) ?? ""
+        let readable = fourCC.count == 4 && fourCC.unicodeScalars.allSatisfy { (0x21...0x7e).contains($0.value) }
+        return readable ? "'\(fourCC)'" : "\(code)"
+    }
+
+    /// 把聲音要過來（不播）。捷徑邊收邊念時先要，等第一句換好聲時就能馬上播
+    func activate() throws {
         let session = AVAudioSession.sharedInstance()
         do {
             // 耳機待命開著時，音訊模式是它的（還在聽名字、接耳機按鍵），不要換掉
@@ -97,12 +116,6 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try session.setActive(true)
         }
-        player?.stop()
-        let p = try AVAudioPlayer(contentsOf: url)
-        p.delegate = self
-        p.prepareToPlay()
-        guard p.play() else { throw VoiceError.badOutput("播放失敗") }
-        player = p
     }
 
     /// 邊收邊念結束：最後一段播完（after 秒後）把聲音還給別的 App
