@@ -375,7 +375,7 @@ const ACTION_TOOLS = [
     input_schema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Song and artist in its original language (e.g. '周杰倫 晴天'). If he only gives a mood or an artist, pick one specific fitting song yourself." },
+        query: { type: "string", description: "Song and artist in its original language, Chinese ones in Chinese characters exactly as in his library (e.g. '周杰倫 晴天'), never pinyin or an English translation. If he only gives a mood or an artist, pick one specific fitting song yourself." },
         video_url: { type: "string", description: "Only if this song is already listed under 【已經找過連結的】: its youtube.com/watch?v=... URL. Otherwise leave empty (never web_search for it)." },
       },
       required: ["query"],
@@ -549,7 +549,7 @@ function setLang(en) {
     ? "\n【His name】When you call him by name, call him 守呈, written in Chinese characters exactly like that, even in an English sentence (e.g. \"Welcome home, 守呈.\"). Never romanize or translate it: no Shou-cheng, Shoucheng, Shou Cheng or Huang. This overrides any other name for him in memory or history. Don't use his name in every reply."
     : "\n【他的名字】叫他名字時叫「守呈」，用中文字寫，不要寫成英文拼音（Shou-cheng 之類）。不用每句都叫。";
   LANG_RULE = EN
-    ? "\n\n【Language — this overrides every rule above about 繁體中文】Reply ONLY in natural, casual spoken English, every single time, even when he writes in Chinese and even if earlier replies in the history were Chinese. Never write any Chinese characters, except his name 守呈. Short and soft, like talking, not writing. No emoji, no stage directions." + NAME_RULE
+    ? "\n\n【Language — this overrides every rule above about 繁體中文】Reply ONLY in natural, casual spoken English, every single time, even when he writes in Chinese and even if earlier replies in the history were Chinese. Never write any Chinese characters, except his name 守呈 and the names of Chinese songs and singers: keep those exactly in their original Chinese characters (e.g. \"Okay, here's 洋蔥 by 五月天.\"), never translate or romanize them into English or pinyin. Short and soft, like talking, not writing. No emoji, no stage directions." + NAME_RULE
     : "\n\n【語言】只用自然的台灣繁體中文口語回覆，每一句都是；就算他用英文講、就算前面紀錄裡你講的是英文也一樣（歌名、專有名詞可以照原文）。" + NAME_RULE;
 }
 const envLang = () => ((process.env.REPLY_LANG || "").toLowerCase().startsWith("en") ? "en" : "zh");
