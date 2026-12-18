@@ -445,19 +445,30 @@ const useClaude = () => !!process.env.ANTHROPIC_API_KEY;
 
 // 回覆長度上限（字），可用環境變數 REPLY_MAX 調整；越短念得越快
 const REPLY_MAX = Number(process.env.REPLY_MAX || 30);
-// 回覆語言：REPLY_LANG=en 讓她講英文（預設中文）
-const EN = (process.env.REPLY_LANG || "").toLowerCase().startsWith("en");
-const MAX_CHARS = EN ? REPLY_MAX * 4 : REPLY_MAX; // 英文字母比較多
+// 回覆語言：網站上的「中文／English」鍵存在 blob「lang」；沒按過就照環境變數 REPLY_LANG（en = 英文，預設中文）
+// 每個請求開頭用 useLang() 讀一次（Netlify 函式一個執行個體一次只處理一個請求，所以放模組變數沒問題）
+let EN = false, MAX_CHARS = REPLY_MAX, NAME_RULE = "", LANG_RULE = "";
+function setLang(en) {
+  EN = !!en;
+  MAX_CHARS = EN ? REPLY_MAX * 4 : REPLY_MAX; // 英文字母比較多
+  // 他的名字：要叫中文的「守呈」，講英文時也不要拼成 Shou-cheng（App 會把這兩個字切出來用中文底聲念）
+  NAME_RULE = EN
+    ? "\n【His name】When you call him by name, call him 守呈, written in Chinese characters exactly like that, even in an English sentence (e.g. \"Welcome home, 守呈.\"). Never romanize or translate it: no Shou-cheng, Shoucheng, Shou Cheng or Huang. This overrides any other name for him in memory or history. Don't use his name in every reply."
+    : "\n【他的名字】叫他名字時叫「守呈」，用中文字寫，不要寫成英文拼音（Shou-cheng 之類）。不用每句都叫。";
+  LANG_RULE = EN
+    ? "\n\n【Language — this overrides every rule above about 繁體中文】Reply ONLY in natural, casual spoken English, every single time, even when he writes in Chinese and even if earlier replies in the history were Chinese. Never write any Chinese characters, except his name 守呈. Short and soft, like talking, not writing. No emoji, no stage directions." + NAME_RULE
+    : "\n\n【語言】只用自然的台灣繁體中文口語回覆，每一句都是；就算他用英文講、就算前面紀錄裡你講的是英文也一樣（歌名、專有名詞可以照原文）。" + NAME_RULE;
+}
+const envLang = () => ((process.env.REPLY_LANG || "").toLowerCase().startsWith("en") ? "en" : "zh");
+async function getLang() {
+  const saved = (await store().get("lang", { type: "json" }).catch(() => null))?.lang;
+  return saved === "en" || saved === "zh" ? saved : envLang();
+}
+async function useLang() { setLang((await getLang()) === "en"); }
+setLang(envLang() === "en");
 // 口頭禪不要每句都用
 const CATCH_RULE =
   "\n【口頭禪】角色設定裡的口頭禪（例如「嗯。」「我在。」「慢慢來。」）是點綴，大約每四、五句才自然出現一次；不要每句都用，也不要每次都用「嗯」開頭。看看最近幾句你已經說過的，避免重複同樣的開頭和句子。";
-// 他的名字：要叫中文的「守呈」，講英文時也不要拼成 Shou-cheng（App 會把這兩個字切出來用中文底聲念）
-const NAME_RULE = EN
-  ? "\n【His name】When you call him by name, call him 守呈, written in Chinese characters exactly like that, even in an English sentence (e.g. \"Welcome home, 守呈.\"). Never romanize or translate it: no Shou-cheng, Shoucheng, Shou Cheng or Huang. This overrides any other name for him in memory or history. Don't use his name in every reply."
-  : "\n【他的名字】叫他名字時叫「守呈」，用中文字寫，不要寫成英文拼音（Shou-cheng 之類）。不用每句都叫。";
-const LANG_RULE = EN
-  ? "\n\n【Language — this overrides every rule above about 繁體中文】Reply ONLY in natural, casual spoken English, every single time, even when he writes in Chinese and even if earlier replies in the history were Chinese. Never write any Chinese characters, except his name 守呈. Short and soft, like talking, not writing. No emoji, no stage directions." + NAME_RULE
-  : NAME_RULE;
 function shorten(t, factor = 1) {
   const MAX_CHARS_ = MAX_CHARS * factor;
   t = t.replace(/\s+/g, " ").trim();
@@ -946,6 +957,7 @@ async function inbox(req, url) {
 
 export default async (req) => {
   const url = new URL(req.url);
+  await useLang(); // 這次請求用中文還是英文（網站上的切換鍵）
   if (url.pathname === "/inbox") return inbox(req, url);
   if (url.pathname === "/game") return game(req);
 
@@ -955,6 +967,17 @@ export default async (req) => {
   const route = url.pathname.replace(/^\/api\/?/, "");
   try {
     if (route === "login") return json({ ok: true });
+
+    // 網站上的「中文／English」鍵：GET 看現在講哪種，POST {"lang":"zh"|"en"} 切換（下一句開始生效，App、捷徑、遊戲都跟著）
+    if (route === "lang") {
+      if (req.method === "POST") {
+        const { lang } = await req.json().catch(() => ({}));
+        if (lang !== "zh" && lang !== "en") return json({ error: "lang 要是 zh 或 en" }, 400);
+        await store().setJSON("lang", { lang, at: new Date().toISOString() });
+        return json({ lang });
+      }
+      return json({ lang: await getLang() });
+    }
 
     if (route === "items") {
       if (req.method === "GET") return json(await getItems());
@@ -1079,7 +1102,7 @@ export default async (req) => {
         }
       }
       const esc = (t) => t.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]);
-      const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US"><voice name="${esc(voice)}"><prosody rate="${rate}%">${esc(text)}</prosody></voice></speak>`;
+      const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${esc(voice.split("-").slice(0, 2).join("-") || "en-US")}"><voice name="${esc(voice)}"><prosody rate="${rate}%">${esc(text)}</prosody></voice></speak>`;
       const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
         method: "POST",
         headers: { "Ocp-Apim-Subscription-Key": key, "Content-Type": "application/ssml+xml",

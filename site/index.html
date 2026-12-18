@@ -72,7 +72,8 @@
     <section class="card">
       <div class="acts" style="justify-content:space-between;margin-bottom:6px">
         <b>和 Vesper 聊天</b>
-        <label class="switch"><input id="autoSpeak" type="checkbox" checked>自動念出來</label>
+        <span class="acts"><button id="langBtn" class="ghost" style="padding:6px 12px;font-size:14px" title="切換 Vesper 講中文或英文">語言：…</button>
+        <label class="switch"><input id="autoSpeak" type="checkbox" checked>自動念出來</label></span>
       </div>
       <label class="switch" id="talkModeRow" style="margin-bottom:6px"><input id="talkMode" type="checkbox">語音對話模式（她說完自動換你說）</label>
       <div id="chatLog"></div>
@@ -131,7 +132,7 @@ async function login(pw) {
     $("login").classList.add("hidden");
     $("app").classList.remove("hidden");
     $("inboxUrl").textContent = location.origin + "/inbox?key=你的INBOX_KEY&text=台詞";
-    await Promise.all([loadVoice(), loadList(), loadChat(), loadPersona()]);
+    await Promise.all([loadVoice(), loadList(), loadChat(), loadPersona(), loadLang().catch(() => {})]);
   } catch (e) {
     store.del("lilith_pw");
     $("pwMsg").textContent = e.message;
@@ -284,6 +285,19 @@ async function loadChat() {
   h.forEach(bubble);
 }
 async function loadPersona() { $("persona").value = (await api("persona")).text; }
+// 中文／English：存在伺服器，下一句開始生效（網站、App、捷徑、遊戲都跟著）
+let lang = "";
+function showLang() { $("langBtn").textContent = lang === "en" ? "語言：English" : lang === "zh" ? "語言：中文" : "語言：…"; }
+async function loadLang() { lang = (await api("lang")).lang; showLang(); }
+$("langBtn").onclick = async () => {
+  const want = lang === "en" ? "zh" : "en";
+  $("langBtn").disabled = true;
+  try {
+    lang = (await api("lang", { method: "POST", body: JSON.stringify({ lang: want }) })).lang;
+    $("chatMsg").className = "msg"; $("chatMsg").textContent = lang === "en" ? "她下一句開始講英文" : "她下一句開始講中文";
+  } catch (e) { $("chatMsg").className = "msg bad"; $("chatMsg").textContent = e.message; }
+  showLang(); $("langBtn").disabled = false;
+};
 async function sendChat() {
   const text = $("chatInput").value.trim();
   if (!text) return;
