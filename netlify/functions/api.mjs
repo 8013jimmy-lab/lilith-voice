@@ -251,7 +251,10 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
       const a = actions[i];
       if (a.type !== "music") continue;
       // 沒有現成的影片 ID：伺服器自己去 YouTube 搜一次（比讓 Claude web_search 快好幾秒）
-      const id = ytId(a.video_url) || found[0] || (await ytFind(a.query));
+      // 模型給的影片編號只有在【已經找過連結的】或這次搜尋結果裡才信，其他的多半是編的（會放錯歌或放不出來）
+      const given = ytId(a.video_url);
+      const trusted = given && ((opts.knownIds || "").includes(given) || found.includes(given)) ? given : null;
+      const id = trusted || found[0] || (await ytFind(a.query));
       actions[i] = { type: "open", kind: "music", title: a.query, query: a.query,
         url: id ? `https://music.youtube.com/watch?v=${id}` : `https://music.youtube.com/search?q=${encodeURIComponent(a.query || "")}` };
     }
@@ -619,12 +622,21 @@ function prune(arr, cap) {
 }
 const byLevel = (arr, key) => LEVELS.map((l) => [l, arr.filter((x) => (LEVELS.includes(x.level) ? x.level : "喜好") === l).map((x) => x[key])]).filter(([, v]) => v.length);
 
+// 用一小段字去刪舊的記憶：太短（例如「他」）或一次會刪到很多條的，就不刪，免得整份記憶被清掉
+function dropMatching(arr, phrase, key) {
+  const p = String(phrase || "").trim().replace(/^[他你我]/, "");
+  if (p.length < 2) return arr;
+  const hit = arr.filter((x) => String(x[key] || "").includes(phrase.trim()));
+  if (hit.length > 3) { console.log("too broad, not deleting:", phrase, hit.length); return arr; }
+  return arr.filter((x) => !hit.includes(x));
+}
+
 async function saveMemory(items) {
   let mem = (await store().get("memory", { type: "json" })) || [];
   for (const it of items) {
     const fact = String(it.fact).trim().slice(0, 120);
     const rep = String(it.replaces || "").trim();
-    if (rep) mem = mem.filter((m) => !m.fact.includes(rep));
+    if (rep) mem = dropMatching(mem, rep, "fact");
     mem = mem.filter((m) => m.fact !== fact);
     mem.push({ fact, level: LEVELS.includes(it.level) ? it.level : "喜好", at: new Date().toISOString() });
   }
@@ -660,7 +672,8 @@ async function forgetMemory(items) {
   const phrases = items.map((i) => String(i.phrase || "").trim()).filter((p) => p.length >= 2);
   if (!phrases.length) return;
   const mem = (await store().get("memory", { type: "json" })) || [];
-  const keep = mem.filter((m) => !phrases.some((p) => m.fact.includes(p)));
+  let keep = mem;
+  for (const p of phrases) keep = dropMatching(keep, p, "fact");
   await store().setJSON("memory", keep);
   console.log("memory forgot:", phrases.join(" | "), mem.length - keep.length);
 }
@@ -670,7 +683,7 @@ async function saveTraits(items) {
   for (const it of items) {
     const t = String(it.trait).trim().slice(0, 160);
     const rp = String(it.replaces || "").trim();
-    if (rp) arr = arr.filter((x) => !x.trait.includes(rp));
+    if (rp) arr = dropMatching(arr, rp, "trait");
     arr = arr.filter((x) => x.trait !== t);
     arr.push({ trait: t, level: LEVELS.includes(it.level) ? it.level : "喜好", at: new Date().toISOString() });
   }
@@ -849,7 +862,7 @@ async function chat(text, opts = {}) {
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、滑 Reels、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / swipe / website / maps / app），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
-        const callOpts = { timeout: 40000, rich: true, debug: true, onEvent: opts.onEvent, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) };
+        const callOpts = { knownIds: knownRule, timeout: 40000, rich: true, debug: true, onEvent: opts.onEvent, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) };
         let rich = await claude(system + toolRule, contents, 1024, callOpts);
         // 保底：他明明要聽音樂，她卻只講了歌名、沒有呼叫任何動作工具時，強制再叫一次 music 工具
         const MEMO = ["remember", "shape_self", "forget"];
