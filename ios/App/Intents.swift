@@ -78,6 +78,8 @@ struct SpeakAndPlayIntent: AudioPlaybackIntent {
 final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
     static let shared = IslaPlayer()
     private var player: AVAudioPlayer?
+    /// 捷徑邊收邊念時為 true：一段播完先不把聲音還給別的 App，等最後一段念完才還
+    var holding = false
 
     func play(_ url: URL) throws {
         let session = AVAudioSession.sharedInstance()
@@ -103,10 +105,21 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
         player = p
     }
 
+    /// 邊收邊念結束：最後一段播完（after 秒後）把聲音還給別的 App
+    func release(after: Double) {
+        Task { @MainActor in
+            if after > 0 { try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000)) }
+            self.holding = false
+            if self.player?.isPlaying != true, !Wake.shared.wanted {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
+    }
+
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
             self.player = nil
-            if !Wake.shared.wanted {
+            if !Wake.shared.wanted && !self.holding {
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             }
         }

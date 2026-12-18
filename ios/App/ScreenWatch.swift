@@ -1,6 +1,7 @@
 // Vesper 陪看：讀螢幕廣播擴充存的最近幾張畫面和影片聲音，他問的時候才送去給她看
 // 需要：App Groups（和 Broadcast 擴充同一組）、Info.plist 的 NSSpeechRecognitionUsageDescription
 import AppIntents
+import AVFoundation
 import Combine
 import ReplayKit
 import Speech
@@ -123,9 +124,9 @@ enum ScreenWatch {
 
     /// 邊收邊念版：網站寫好一句就先交給 onEvent，最後回傳整份 JSON。
     /// JSON 裡的 rest 是還沒送過、要接著念的部分（舊版網站沒有 rest，就是整段一次回）
-    @MainActor static func askStream(_ text: String, onEvent: @MainActor (StreamEvent) -> Void) async throws -> [String: Any] {
+    @MainActor static func askStream(_ text: String, ctx: String = "", onEvent: @MainActor (StreamEvent) -> Void) async throws -> [String: Any] {
         let t0 = Date()
-        let (req, frameCount, heardInfo) = try await makeRequest(text, ctx: "", stream: true)
+        let (req, frameCount, heardInfo) = try await makeRequest(text, ctx: ctx, stream: true)
         let tr = Date()
         let (bytes, resp) = try await URLSession.shared.bytes(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -202,32 +203,46 @@ struct WatchAskIntent: AudioPlaybackIntent {
         }
     }
 
+    @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.isEmpty && ScreenShared.recentFrames().isEmpty {
-            throw VoiceError.badOutput("還沒開始螢幕廣播：控制中心長按錄影鍵，選 Vesper，按開始廣播")
-        }
+        // 沒說話也沒在廣播：安靜結束，不跳錯誤通知
+        if clean.isEmpty && ScreenShared.recentFrames().isEmpty { return .result(value: "") }
         // 等網站回話的這段時間，順便把換聲模型載好。
         // 不念的時候也載：捷徑下一步「Vesper 通知念」會用到，隔很久沒用時可以省掉載入的那 0.6 秒
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         Isla.shared.preloadSoon(background: !active)
-        var json = try await ScreenWatch.ask(clean, ctx: ctx.trimmingCharacters(in: .whitespacesAndNewlines))
-        let reply = json["text"] as? String ?? ""
+        let cleanCtx = ctx.trimmingCharacters(in: .whitespacesAndNewlines)
+        var json: [String: Any]
+        let reply: String
+        // 念出來的話就邊收邊念：網站寫好一句就換聲、先播，播的時候換下一句（跟 App 裡叫她一樣）
+        var sp: ShortcutSpeaker?
+        if speak { sp = ShortcutSpeaker(background: !active) }
+        if let sp {
+            do {
+                json = try await ScreenWatch.askStream(clean, ctx: cleanCtx) { ev in
+                    switch ev {
+                    case .say(let s): sp.q.add(s)
+                    case .searching(let s): if sp.q.isIdle { sp.q.add(s, cacheable: true) }
+                    }
+                }
+            } catch {
+                await sp.stop()
+                throw error
+            }
+        } else {
+            json = try await ScreenWatch.ask(clean, ctx: cleanCtx)
+        }
+        reply = json["text"] as? String ?? ""
+        // 中文翻譯跟念同時跑
+        let zhTask = Task { await ScreenWatch.translate(reply) }
         if autoSwipe, json["action"] as? String == "swipe", let cmd = json["command"] as? String, !cmd.isEmpty {
             // 滑不成也照樣回話；把錯誤放進 JSON 的 swipeError，捷徑想看再看
             do { try await ReelMouse.shared.send(ReelSwipeIntent.normalize(cmd)) }
             catch { json["swipeError"] = error.localizedDescription }
         }
-        // 中文翻譯跟換聲、念同時跑
-        let zhTask = Task { await ScreenWatch.translate(reply) }
-        if speak, !reply.isEmpty {
-            let ts = Date()
-            let active = await MainActor.run { UIApplication.shared.applicationState == .active }
-            let r = try await Isla.shared.speak(reply, background: !active)
-            let tp = Date()
-            let (secs, how) = try await VoiceOut.say(r, text: reply)
-            SpeedLog.add("看著回答・念", start: ts, "\(r.timing)・\(how) \(SpeedLog.secs(tp)) 秒")
-            if waitUntilDone { try? await Task.sleep(nanoseconds: UInt64((secs + 0.5) * 1_000_000_000)) }
+        if let sp {
+            await sp.finish(rest: (json["rest"] as? String) ?? reply, waitUntilDone: waitUntilDone)
         }
         let zh = await zhTask.value
         if !zh.isEmpty { json["zh"] = zh }
@@ -237,6 +252,103 @@ struct WatchAskIntent: AudioPlaybackIntent {
             return .result(value: String(data: data, encoding: .utf8) ?? "{}")
         }
         return .result(value: ScreenWatch.withZh(reply, zh))
+    }
+}
+
+/// 捷徑 B 邊收邊念：一段換好聲就直接播，播的時候換下一段。
+/// 直接播不出來（背景搶不到聲音）時，剩下的話最後合成「一則」通知念，不會一句一則跳通知。
+@MainActor
+final class ShortcutSpeaker {
+    let q = SpeechQueue()
+    private let background: Bool
+    private var runner: Task<Void, Never>?
+    private var leftover = ""          // 直接播失敗後還沒念的話
+    private var failed = false
+    private var playingUntil = Date()  // 目前這段大概播到什麼時候
+    private let t0 = Date()
+    private var firstAt: Date?
+
+    init(background: Bool) {
+        self.background = background
+        IslaPlayer.shared.holding = true   // 段跟段之間不要把聲音還給別的 App
+        runner = Task { await self.run() }
+    }
+
+    private func run() async {
+        while let item = await q.next() {
+            let (text, filler) = item
+            if Task.isCancelled { break }
+            if failed { if !filler { leftover = SpeechQueue.join(leftover, text) }; continue }
+            guard let url = try? await Self.voice(text, cacheable: filler, background: background) else { continue }
+            // 查完的話已經到了，「我查一下」就不念
+            if filler && q.saidAny { continue }
+            let wait = playingUntil.timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            do {
+                try IslaPlayer.shared.play(url)
+                if firstAt == nil { firstAt = Date() }
+                q.markSaid(text, filler: filler)
+                let secs = (try? AVAudioPlayer(contentsOf: url).duration) ?? 0
+                playingUntil = Date().addingTimeInterval(secs + 0.15)
+            } catch {
+                print("[捷徑邊念] 直接播放失敗：\(error)，剩下的最後一起念")
+                failed = true
+                if !filler { leftover = text }
+            }
+        }
+    }
+
+    /// 網站回完：把剩下的交給排隊，等念完（waitUntilDone）或最後一段開始播就回來
+    func finish(rest: String, waitUntilDone: Bool) async {
+        q.add(rest)
+        q.finish()
+        await runner?.value
+        if failed, !leftover.isEmpty {
+            // 只發一則：整段沒念出來的話
+            if let r = try? await Isla.shared.speak(leftover, background: background),
+               let said = try? await VoiceOut.say(r, text: leftover) {
+                playingUntil = Date().addingTimeInterval(said.0 + 0.5)
+            }
+        }
+        let first = firstAt.map { "・開口 \(SpeedLog.secs(t0, $0)) 秒" } ?? ""
+        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? "直接播失敗，改一次念" : "直接播")\(first)")
+        if waitUntilDone {
+            let wait = playingUntil.timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        }
+        IslaPlayer.shared.release(after: max(0, playingUntil.timeIntervalSinceNow))
+    }
+
+    /// 出錯：還沒念的都不念了
+    func stop() async {
+        q.dropWaiting()
+        q.finish()
+        runner?.cancel()
+        await runner?.value
+        IslaPlayer.shared.release(after: max(0, playingUntil.timeIntervalSinceNow))
+    }
+
+    /// 換聲。「我查一下」這種固定的話存起來（和 App 裡同一份快取）；其他的複製成自己的檔，免得被下一段清掉
+    private static func voice(_ text: String, cacheable: Bool, background: Bool) async throws -> URL {
+        let s = Settings.shared
+        let key = "v2|\(text)|\(s.pitch)|\(s.indexRate)|\(s.volume)|\(s.rate)"   // 跟 Talk.voice 一樣
+        var h: UInt64 = 0xcbf29ce484222325
+        for b in key.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
+        let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("greet-" + String(h, radix: 36) + ".wav")
+        if cacheable, FileManager.default.fileExists(atPath: cache.path) { return cache }
+        let r = try await Isla.shared.speak(text, background: background)
+        let fm = FileManager.default
+        if cacheable { try? fm.removeItem(at: cache); try? fm.copyItem(at: r.url, to: cache); return cache }
+        let mine = fm.temporaryDirectory.appendingPathComponent("vb-\(UUID().uuidString).wav")
+        try fm.copyItem(at: r.url, to: mine)
+        // 舊的段落 10 分鐘後清掉
+        let old = (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for f in old where f.lastPathComponent.hasPrefix("vb-") {
+            let d = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if Date().timeIntervalSince(d) > 600 { try? fm.removeItem(at: f) }
+        }
+        return mine
     }
 }
 
