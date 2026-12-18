@@ -674,7 +674,14 @@ enum AudioSess {
     nonisolated static func apply(_ cat: AVAudioSession.Category, mode: AVAudioSession.Mode,
                                   options: AVAudioSession.CategoryOptions, by who: String) throws {
         let s = AVAudioSession.sharedInstance()
-        if s.category != cat || s.mode != mode || s.categoryOptions != options {
+        // 只差在「跟別的聲音混著放／壓低別的聲音」時不重設：重設會讓聲音硬體重開，
+        // 背景音樂（包括 App 自己的）會整個斷 0.5 秒（錄影看到她每次打招呼前都斷一下）
+        let loose: AVAudioSession.CategoryOptions = [.mixWithOthers, .duckOthers]
+        // 只有對話這樣放寬；耳機待命要照它自己的設定（不然待命時會一直壓低你的音樂）
+        let sameEnough = s.category == cat && s.mode == mode
+            && (s.categoryOptions == options
+                || (who.hasPrefix("Talk") && s.categoryOptions.subtracting(loose) == options.subtracting(loose)))
+        if !sameEnough {
             do {
                 try s.setCategory(cat, mode: mode, options: options)
                 print("[Session] \(who)：設成 \(name(cat)) 選項 \(options.rawValue)")
