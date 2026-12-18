@@ -489,11 +489,10 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     /// 對話用的音訊模式：整段對話只設這一次，中途不切換
-    /// 鎖定或在背景、耳機待命開著時用耳機的麥克風（藍牙耳機會切成通話音質）；
-    /// 開著 App 時用手機的麥克風，她的聲音在耳機裡維持正常音質
+    /// 耳機待命開著時用耳機的麥克風（藍牙耳機會切成通話音質）
     private static var talkOptions: AVAudioSession.CategoryOptions {
         var o: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .duckOthers, .allowBluetoothA2DP]
-        if Wake.shared.wanted && !Wake.shared.front { o.insert(.allowBluetooth) }
+        if Wake.shared.wanted { o.insert(.allowBluetooth) }
         return o
     }
 

@@ -33,8 +33,6 @@ final class Wake: ObservableObject {
     private var quietUntil = Date.distantPast
     private var lastPress = Date.distantPast
     private var foregroundAt = Date.distantPast
-    /// App 在前景（看得到主畫面）：這時候聽名字用手機的麥克風，藍牙耳機才不會切成通話音質
-    private(set) var front = true
 
     // MARK: 開關
 
@@ -46,20 +44,10 @@ final class Wake: ObservableObject {
     /// 回到前景：之前被別的 App 打斷的話，這時候再接回來
     func foreground() {
         foregroundAt = Date()
-        front = true
         interrupted = false
         apply()
     }
 
-    /// 離開主畫面（鎖定、回桌面、拉下通知中心）：還沒進背景前，把聽名字換成耳機的麥克風。
-    /// 進了背景才換的話，iPhone 常常不讓 App 重開麥克風
-    func leaving() {
-        guard front else { return }
-        front = false
-        guard wanted, nameOn, !paused, !interrupted, !Talk.shared.active else { return }
-        print("[Wake] 離開畫面，聽名字換用耳機麥克風")
-        startEngine(listen: true)
-    }
 
     /// 開「喊名字」之前先要麥克風和語音辨識的權限
     func askPermissions() async -> Bool {
@@ -179,9 +167,8 @@ final class Wake: ObservableObject {
     private func options() -> AVAudioSession.CategoryOptions {
         guard nameOn else { return [] }
         var o: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP, .defaultToSpeaker]
-        // 鎖定或在背景時用耳機的麥克風聽名字（藍牙耳機這時會切成通話音質）。
-        // 開著 App 時用手機的麥克風，耳機維持正常音質，背景音樂才不會變悶
-        if !front { o.insert(.allowBluetooth) }
+        // 一律用耳機的麥克風聽名字（你選的）。藍牙耳機開麥克風就會切成通話音質，音樂也會跟著變悶，這是藍牙的限制
+        o.insert(.allowBluetooth)
         // 只有喊名字、沒開按耳機：不搶別的 App 的音樂
         if !pressOn { o.insert(.mixWithOthers) }
         return o
@@ -192,7 +179,7 @@ final class Wake: ObservableObject {
         // 對話還開著就不能動（麥克風是它的）
         guard !Talk.shared.active else { print("[Wake] 對話中，不開引擎"); return }
         do {
-            try AudioSess.use(category(), options: options(), by: front ? "Wake（前景）" : "Wake（背景）")
+            try AudioSess.use(category(), options: options(), by: "Wake")
         } catch {
             status = "聲音開不起來：\(error.localizedDescription)"
             print("[Wake] \(status)")
