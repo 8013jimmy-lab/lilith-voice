@@ -451,9 +451,13 @@ const MAX_CHARS = EN ? REPLY_MAX * 4 : REPLY_MAX; // 英文字母比較多
 // 口頭禪不要每句都用
 const CATCH_RULE =
   "\n【口頭禪】角色設定裡的口頭禪（例如「嗯。」「我在。」「慢慢來。」）是點綴，大約每四、五句才自然出現一次；不要每句都用，也不要每次都用「嗯」開頭。看看最近幾句你已經說過的，避免重複同樣的開頭和句子。";
+// 他的名字：要叫中文的「守呈」，講英文時也不要拼成 Shou-cheng（App 會把這兩個字切出來用中文底聲念）
+const NAME_RULE = EN
+  ? "\n【His name】When you call him by name, call him 守呈, written in Chinese characters exactly like that, even in an English sentence (e.g. \"Welcome home, 守呈.\"). Never romanize or translate it: no Shou-cheng, Shoucheng, Shou Cheng or Huang. This overrides any other name for him in memory or history. Don't use his name in every reply."
+  : "\n【他的名字】叫他名字時叫「守呈」，用中文字寫，不要寫成英文拼音（Shou-cheng 之類）。不用每句都叫。";
 const LANG_RULE = EN
-  ? "\n\n【Language — this overrides every rule above about 繁體中文】Reply ONLY in natural, casual spoken English, every single time, even when he writes in Chinese and even if earlier replies in the history were Chinese. Never write any Chinese characters. Short and soft, like talking, not writing. No emoji, no stage directions."
-  : "";
+  ? "\n\n【Language — this overrides every rule above about 繁體中文】Reply ONLY in natural, casual spoken English, every single time, even when he writes in Chinese and even if earlier replies in the history were Chinese. Never write any Chinese characters, except his name 守呈. Short and soft, like talking, not writing. No emoji, no stage directions." + NAME_RULE
+  : NAME_RULE;
 function shorten(t, factor = 1) {
   const MAX_CHARS_ = MAX_CHARS * factor;
   t = t.replace(/\s+/g, " ").trim();
@@ -662,7 +666,7 @@ async function chat(text, opts = {}) {
   const rule = EN
     ? `\n\n【Length】This is a voice chat: reply with one or two short sentences, at most ${REPLY_MAX * 0.7 | 0} words.` + LANG_RULE + CATCH_RULE
     : `\n\n【長度】這是語音對話，回覆只說一到兩句、總共不超過 ${REPLY_MAX} 個字。
-【口吻】語氣、用字、開頭照角色設定（設定裡說不用的語氣詞就不要用）；用台灣用詞（例如「影片」不是「視頻」），不要書面語、不要播報腔。` + CATCH_RULE;
+【口吻】語氣、用字、開頭照角色設定（設定裡說不用的語氣詞就不要用）；用台灣用詞（例如「影片」不是「視頻」），不要書面語、不要播報腔。` + LANG_RULE + CATCH_RULE;
   // 避免老是講同一句：把最近說過的話列出來，請她換說法
   const said = [...new Set(history.filter((m) => m.role !== "user" && m.text).slice(-25).map((m) => m.text.trim()))].slice(-15);
   const fresh = said.length
