@@ -373,7 +373,10 @@ struct OutdoorView: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { g in
                         if mode == 0 {
-                            if (venus.phase == .flying && !venus.released) || venus.phase == .circling {
+                            if talk.typingOpen {
+                                // 打字列開著：這一下不叫金星（按「送出」時常常同時算到這裡）
+                                mode = 3
+                            } else if (venus.phase == .flying && !venus.released) || venus.phase == .circling {
                                 mode = 1
                             } else if map.isSky(g.startLocation) {
                                 mode = 1

@@ -21,6 +21,14 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var note = ""         // 權限、錯誤之類的提示
     /// 正在把她的話換成她的聲音（手機最忙的那幾秒）：主畫面這時放慢、桌上模型先停，讓換聲快一點
     @Published var voicing = false
+    /// 打字列開著。開著的時候在畫面上按，不會叫金星（不然按「送出」那一下也會被當成按住天空、放開就叫她）
+    @Published var typingOpen = false
+
+    /// 收起打字列和鍵盤
+    func closeTyping() {
+        typingOpen = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
     /// 整段對話結束的時間（金星等一下就飛回去）
     @Published var endedAt: Date?
 

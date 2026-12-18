@@ -256,7 +256,10 @@ struct HomeView: View {
                     .onChanged { g in
                         if touch == 0 {
                             touchStart = Date()
-                            if (venus.phase == .flying && !venus.released) || venus.phase == .circling {
+                            if talk.typingOpen {
+                                // 打字列開著：這一下不叫金星、不拿模型（按「送出」時常常同時算到這裡）
+                                touch = 5
+                            } else if (venus.phase == .flying && !venus.released) || venus.phase == .circling {
                                 touch = 1
                             } else if let toy = desk.hit(g.startLocation) {
                                 touch = 2
@@ -305,6 +308,10 @@ struct HomeView: View {
                                 if talk.active { talk.stop() }
                                 withAnimation(.easeInOut(duration: 0.5)) { show3D = true }
                             }
+                        case 5:
+                            // 點一下上面的天空＝收起打字列；之後再按天空才叫她。
+                            // 下半部（打字列、送出鈕附近）點了什麼都不做
+                            if tap, g.startLocation.y < geo.size.height * 0.35 { talk.closeTyping() }
                         default:
                             break
                         }
@@ -396,7 +403,7 @@ struct HomeView: View {
 /// 對話字幕（主畫面和戶外場景共用）。右下角的鍵盤可以打字給她，不用開口
 struct TalkSubtitles: View {
     @ObservedObject var talk: Talk
-    @State private var typing = false
+    private var typing: Bool { talk.typingOpen }
     @State private var draft = ""
     @FocusState private var focused: Bool
 
@@ -441,7 +448,7 @@ struct TalkSubtitles: View {
                     }
                     .disabled(!canSend)
                     .foregroundStyle(.white.opacity(canSend ? 0.95 : 0.35))
-                    Button { typing = false; focused = false } label: {
+                    Button { focused = false; talk.closeTyping() } label: {
                         Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 18))
                     }
                     .foregroundStyle(.white.opacity(0.6))
@@ -450,7 +457,7 @@ struct TalkSubtitles: View {
             } else {
                 HStack {
                     Spacer()
-                    Button { typing = true; focused = true } label: {
+                    Button { talk.typingOpen = true; focused = true } label: {
                         Image(systemName: "keyboard").font(.system(size: 16))
                             .foregroundStyle(.white.opacity(0.5))
                             .padding(10).contentShape(Rectangle())
@@ -464,13 +471,11 @@ struct TalkSubtitles: View {
         .animation(.easeInOut(duration: 0.3), value: talk.phase)
     }
 
-    /// 送出後把打字列收起來、鍵盤收掉。只把焦點設成 false 的話，
-    /// 字幕一更新（她開始想、開始講）畫面重畫時，鍵盤常常又自己跳出來
+    /// 送出後收鍵盤（打字列留著，可以接著打）
     private func send() {
         guard canSend, talk.send(draft) else { return }
         draft = ""
         focused = false
-        typing = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }
