@@ -1,7 +1,9 @@
 // 她說要做的事，真的在手機上做：鬧鐘（AlarmKit）、提醒事項、行事曆（EventKit）
 // 做不到就老實講，不能嘴上說好、手機卻沒動。
+// 按掉她設的鬧鐘會念早安簡報（MorningBrief.swift）
 // Info 要加：
 //   NSAlarmKitUsageDescription（鬧鐘）
+//   NSCalendarsFullAccessUsageDescription（Privacy - Calendars Full Access Usage Description，早安簡報讀行事曆）
 //   NSRemindersFullAccessUsageDescription（Privacy - Reminders Full Access Usage Description）
 //   NSCalendarsWriteOnlyAccessUsageDescription（Privacy - Calendars Write Only Usage Description）
 import AlarmKit
@@ -86,8 +88,13 @@ enum PhoneActions {
         let name = title.isEmpty ? "Vesper 叫你起床" : title
         let alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: name), stopButton: stop)
         let attrs = AlarmAttributes(presentation: AlarmPresentation(alert: alert), metadata: VesperAlarmMeta(), tintColor: Color.orange)
-        let config = AlarmManager.AlarmConfiguration(schedule: .fixed(date), attributes: attrs)
-        _ = try await m.schedule(id: UUID(), configuration: config)
+        // 按「停止」時跑 VesperAlarmStopIntent：停掉鬧鐘、念早安簡報（MorningBrief.swift）
+        let id = UUID()
+        let config = AlarmManager.AlarmConfiguration(schedule: .fixed(date), attributes: attrs,
+                                                     stopIntent: VesperAlarmStopIntent(alarmID: id))
+        _ = try await m.schedule(id: id, configuration: config)
+        // 早上在背景要讀行事曆、提醒事項：趁 App 開著先問權限（不等你按，她照樣往下講）
+        Task { @MainActor in await MorningBrief.askAccess() }
         return date
     }
 

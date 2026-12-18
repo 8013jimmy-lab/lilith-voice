@@ -58,6 +58,7 @@ Netlify 環境變數加上 `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`（例如 `
 - 圖片在 `ios/VesperHomeImages/`：把裡面每個 `.imageset` 資料夾整個拖進 Xcode 的 `Assets.xcassets`（名字不要改）。
 - Info 要有 `Privacy - Microphone Usage Description` 和 `Privacy - Speech Recognition Usage Description`。
 - 鬧鐘、提醒、行事曆：`PhoneActions.swift`（要勾 Vesper App target）。主畫面對話時她說要設鬧鐘，會真的用 AlarmKit 設（不會出現在「時鐘」App 的列表，但時間到會像鬧鐘一樣響，靜音也會響）；設不成就改口說沒設成功。Info 要加三個：`NSAlarmKitUsageDescription`、`Privacy - Reminders Full Access Usage Description`、`Privacy - Calendars Write Only Usage Description`。傳訊息和控制音樂在主畫面還不能用，她會直接講。
+- 按掉她設的鬧鐘就念早安簡報：`MorningBrief.swift`（要勾 Vesper App target），`PhoneActions.swift` 換新版。捷徑的「鬧鐘停止時」自動化只認「時鐘」App 的鬧鐘，所以改成 App 自己來：按「停止」→ 問 `/api/morning`（4–16 點、一天一次，捷徑跑過就不重念）→ 讀今天的行事曆、今天到期的提醒事項、台中天氣和 AQI → `/api/chat` brief → 用她的聲音念（念不出來就傳文字通知）。不開起床歌、不等 5 分鐘。Info 多加 `Privacy - Calendars Full Access Usage Description`；權限在叫她設鬧鐘時問。只有換版之後新設的鬧鐘才有這個功能。
 - 太陽、月亮、金星、星星用台中的真實位置在手機上算；天氣每 20 分鐘從 Open-Meteo 抓（免費、不用金鑰）。
 - 右上角齒輪是原本的設定頁，多了「主畫面」：窗戶朝向、預覽別的時間和天氣。
 - 背景聲音：`Ambience.swift`（要勾 Vesper App target）。雨、風、蟲鳴、雷聲都是程式即時產生，跟著天空同一份天氣。背景音樂：把檔案改名 `VesperBGM.m4a`（或 mp3）拖進 Xcode、勾 Vesper App，就會小聲重複播放。齒輪的「主畫面」可以開關和調音量；她說話、聽你講時會自動變小聲。
