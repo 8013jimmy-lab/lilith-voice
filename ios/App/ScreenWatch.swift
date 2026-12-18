@@ -275,6 +275,7 @@ final class ShortcutSpeaker {
     private var retries = 0             // 直接播重試了幾次
     private var carry: [(String, Bool)] = []   // 第一句切開後的後半
     private var splitDone = false
+    private var firstTiming: String?   // 第一段換聲各花多久
 
     init(background: Bool) {
         self.background = background
@@ -312,7 +313,11 @@ final class ShortcutSpeaker {
             do { try IslaPlayer.shared.play(url); return }
             catch {
                 last = error
-                if attempt == 0 { playErr = IslaPlayer.code(error) }
+                if attempt == 0 {
+                    playErr = error is VoiceError
+                        ? error.localizedDescription.replacingOccurrences(of: "模型輸出不對：", with: "")
+                        : IslaPlayer.code(error)
+                }
                 retries = attempt + 1
                 try? await Task.sleep(nanoseconds: 300_000_000)
             }
@@ -330,7 +335,9 @@ final class ShortcutSpeaker {
                 if let parts = Self.splitFirst(text) { text = parts.0; carry.append((parts.1, false)) }
             }
             if failed { if !filler { leftover = SpeechQueue.join(leftover, text) }; continue }
-            guard let url = try? await Self.voice(text, cacheable: filler, background: background) else { continue }
+            guard let voiced = try? await Self.voice(text, cacheable: filler, background: background) else { continue }
+            let url = voiced.0, timing = voiced.1
+            if firstTiming == nil, !filler { firstTiming = timing.components(separatedBy: "（").first }
             // 查完的話已經到了，「我查一下」就不念
             if filler && q.saidAny { continue }
             let wait = playingUntil.timeIntervalSinceNow
@@ -354,17 +361,24 @@ final class ShortcutSpeaker {
         q.add(rest)
         q.finish()
         await runner?.value
-        if failed, !leftover.isEmpty {
-            // 只發一則：整段沒念出來的話
-            if let r = try? await Isla.shared.speak(leftover, background: background),
-               let said = try? await VoiceOut.say(r, text: leftover) {
+        if failed, !leftover.isEmpty, let r = try? await Isla.shared.speak(leftover, background: background) {
+            if firstAt != nil {
+                // 已經直接念過幾句：剩下的也直接播（再試一次），不改用通知，免得音量突然變成鈴聲音量
+                let wait = playingUntil.timeIntervalSinceNow
+                if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+                if (try? await playRetrying(r.url)) != nil {
+                    playingUntil = Date().addingTimeInterval(r.seconds + 0.3)
+                }
+            } else if let said = try? await VoiceOut.say(r, text: leftover) {
+                // 一句都還沒念出來：整段發一則通知念
                 playingUntil = Date().addingTimeInterval(said.0 + 0.5)
             }
         }
         let first = firstAt.map { "・開口 \(SpeedLog.secs(t0, $0)) 秒" } ?? ""
         let sess = sessionAt.map { "・聲音到手 \(SpeedLog.secs(t0, $0)) 秒" } ?? "・聲音一直要不到"
         let err = playErr.isEmpty ? "" : "・播放錯誤 \(playErr) 重試 \(retries) 次"
-        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? "直接播失敗，改一次念" : "直接播")\(first)\(sess)\(err)")
+        let tm = firstTiming.map { "・第一段 \($0)" } ?? ""
+        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? (firstAt == nil ? "直接播失敗，改一次念" : "中途播不出來，剩下的再直接播") : "直接播")\(first)\(sess)\(err)\(tm)")
         if waitUntilDone {
             let wait = playingUntil.timeIntervalSinceNow
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
@@ -382,17 +396,17 @@ final class ShortcutSpeaker {
     }
 
     /// 換聲。「我查一下」這種固定的話存起來（和 App 裡同一份快取）；其他的複製成自己的檔，免得被下一段清掉
-    private static func voice(_ text: String, cacheable: Bool, background: Bool) async throws -> URL {
+    private static func voice(_ text: String, cacheable: Bool, background: Bool) async throws -> (URL, String) {
         let s = Settings.shared
         let key = "v3|\(text)|\(s.pitch)|\(s.indexRate)|\(s.volume)|\(s.rate)"   // 跟 Talk.voice 一樣
         var h: UInt64 = 0xcbf29ce484222325
         for b in key.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("greet-" + String(h, radix: 36) + ".wav")
-        if cacheable, FileManager.default.fileExists(atPath: cache.path) { return cache }
+        if cacheable, FileManager.default.fileExists(atPath: cache.path) { return (cache, "快取") }
         let r = try await Isla.shared.speak(text, background: background)
         let fm = FileManager.default
-        if cacheable { try? fm.removeItem(at: cache); try? fm.copyItem(at: r.url, to: cache); return cache }
+        if cacheable { try? fm.removeItem(at: cache); try? fm.copyItem(at: r.url, to: cache); return (cache, r.timing) }
         let mine = fm.temporaryDirectory.appendingPathComponent("vb-\(UUID().uuidString).wav")
         try fm.copyItem(at: r.url, to: mine)
         // 舊的段落 10 分鐘後清掉
@@ -401,7 +415,7 @@ final class ShortcutSpeaker {
             let d = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             if Date().timeIntervalSince(d) > 600 { try? fm.removeItem(at: f) }
         }
-        return mine
+        return (mine, r.timing)
     }
 }
 

@@ -80,15 +80,39 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     /// 捷徑邊收邊念時為 true：一段播完先不把聲音還給別的 App，等最後一段念完才還
     var holding = false
+    /// 邊收邊念時聲音已經設好、要到手：後面幾段不再重設模式（重設會讓別的 App 的音樂一下壓低一下放開、她的音量跟著忽大忽小）
+    var heldReady = false
+
+    override init() {
+        super.init()
+        // 被別的聲音打斷（例如 Siri）後，聲音要重新要
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
+            let t = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            guard t == .began else { return }
+            MainActor.assumeIsolated { IslaPlayer.shared.heldReady = false }
+        }
+    }
 
     func play(_ url: URL) throws {
-        try activate()
+        if !(holding && heldReady) { try activate() }
         player?.stop()
         let p = try AVAudioPlayer(contentsOf: url)
         p.delegate = self
         p.prepareToPlay()
-        guard p.play() else { throw VoiceError.badOutput("播放失敗") }
+        guard p.play() else {
+            heldReady = false   // 下次重新要聲音
+            throw VoiceError.badOutput("播放失敗［\(Self.describe())］")
+        }
         player = p
+    }
+
+    /// 播不出來時記下當時的聲音狀態，下次看速度紀錄就知道卡在哪
+    static func describe() -> String {
+        let s = AVAudioSession.sharedInstance()
+        let cat = s.category.rawValue.replacingOccurrences(of: "AVAudioSessionCategory", with: "")
+        let mode = s.mode.rawValue.replacingOccurrences(of: "AVAudioSessionMode", with: "")
+        let app = UIApplication.shared.applicationState == .active ? "前景" : "背景"
+        return "\(app)・\(cat)/\(mode)・選項\(s.categoryOptions.rawValue)・別的聲音\(s.isOtherAudioPlaying ? "有" : "無")・耳機待命\(Wake.shared.wanted ? "開" : "關")"
     }
 
     /// 錯誤碼（四個字母那種，例如 '!int' = 別人占著聲音不讓插）
@@ -116,6 +140,7 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try session.setActive(true)
         }
+        if holding { heldReady = true }
     }
 
     /// 邊收邊念結束：最後一段播完（after 秒後）把聲音還給別的 App
@@ -123,6 +148,7 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
         Task { @MainActor in
             if after > 0 { try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000)) }
             self.holding = false
+            self.heldReady = false
             if self.player?.isPlaying != true, !Wake.shared.wanted {
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             }
