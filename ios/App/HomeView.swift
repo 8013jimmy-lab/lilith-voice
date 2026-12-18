@@ -329,7 +329,9 @@ struct HomeView: View {
         .onChange(of: talk.phase) { _, p in Ambience.shared.talkChanged(p) }
         .onChange(of: scenePhase) { _, p in
             guard launched else { return }
-            if p == .active { Ambience.shared.start(); Wake.shared.foreground(); NotifySound.clearOld() } else { Ambience.shared.stop() }
+            // 先讓耳機待命把音訊模式設好，再開背景音樂：音樂開始後才換模式，會被打斷重開、啪一聲
+            if p == .active { Wake.shared.foreground(); Ambience.shared.start(); NotifySound.clearOld() }
+            else { Ambience.shared.stop(); Wake.shared.leaving() }
         }
         .onDisappear { Ambience.shared.stop() }
         .onAppear { weatherStore.start() }
@@ -339,9 +341,10 @@ struct HomeView: View {
             print("[Vesper] 主畫面出來了")
             try? await Task.sleep(nanoseconds: 700_000_000)
             launched = true
-            if scenePhase == .active { Ambience.shared.start() }
-            // 耳機叫她（按一下、喊名字）：設定有開才會動
+            // 耳機叫她（按一下、喊名字）：設定有開才會動。
+            // 要比背景音樂先：它會換音訊模式，音樂開始後才換會被打斷重開、啪一聲
             Wake.shared.apply()
+            if scenePhase == .active { Ambience.shared.start() }
             print("[Vesper] 背景聲音啟動：\(Ambience.shared.status.replacingOccurrences(of: "\n", with: "｜"))")
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             Isla.shared.preloadSoon(background: false, priority: .utility)

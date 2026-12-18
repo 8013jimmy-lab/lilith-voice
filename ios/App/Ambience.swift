@@ -27,6 +27,7 @@ final class Ambience: ObservableObject {
     private var idle = false
     private var lastThunder = -1
     private var last: (weather: WeatherNow, night: Double, t: Double)?
+    private var fadeTask: Task<Void, Never>?
 
     /// App 裡的背景音樂檔（拖進 Xcode、勾 Vesper App target，名字叫 VesperBGM）
     static var bgmURL: URL? {
@@ -116,6 +117,9 @@ final class Ambience: ObservableObject {
         // 她開始說話、聽你講時會換聲音模式，系統停掉這個引擎、這裡馬上重開。
         // 開引擎會讓執行緒停一下，放在聲音執行緒上開，放開手指那一下畫面才不會卡
         starting = true
+        // 從 0 開始，開好再慢慢放大（直接全音量開始會啪一聲）
+        fadeTask?.cancel()
+        engine.mainMixerNode.outputVolume = 0
         let ref = AudioRef(engine)
         Task { @MainActor in
             do {
@@ -157,6 +161,20 @@ final class Ambience: ObservableObject {
                 for _ in 0..<200 { bgm.scheduleFile(f, at: nil) }   // 排 200 次＝一直重複
             }
             bgm.play()
+        }
+        fadeIn()
+    }
+
+    /// 0.4 秒內從無聲慢慢放大
+    private func fadeIn() {
+        fadeTask?.cancel()
+        fadeTask = Task { @MainActor [weak self] in
+            for i in 1...20 {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                guard let self, !Task.isCancelled else { return }
+                let x = Float(i) / 20
+                self.engine.mainMixerNode.outputVolume = x * x
+            }
         }
     }
 
