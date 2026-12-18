@@ -19,6 +19,8 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var lingering = false
     @Published var level: Double = 0 // 她說話的音量 0～1，給光用
     @Published var note = ""         // 權限、錯誤之類的提示
+    /// 正在把她的話換成她的聲音（手機最忙的那幾秒）：主畫面這時放慢、桌上模型先停，讓換聲快一點
+    @Published var voicing = false
     /// 整段對話結束的時間（金星等一下就飛回去）
     @Published var endedAt: Date?
 
@@ -233,7 +235,10 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         do {
-            let url = try await voice(text, cacheable: cacheable)
+            voicing = true
+            let url: URL
+            do { url = try await voice(text, cacheable: cacheable); voicing = false }
+            catch { voicing = false; throw error }
             // 換聲音要幾秒：這段時間對話被取消、或已經換成新的一段，就不要再念舊的
             guard !Task.isCancelled, sessionID == id else {
                 print("[Talk] 不念：對話已經結束「\(text.prefix(30))」")

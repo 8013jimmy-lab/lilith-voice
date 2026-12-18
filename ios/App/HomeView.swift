@@ -178,6 +178,8 @@ struct HomeView: View {
     private var away: Bool { place != nil || show3D }
     /// 看不到主畫面（去戶外、3D 桌子、App 不在前景）：天空停下來不畫
     private var frozen: Bool { away || scenePhase != .active }
+    /// 她在換聲、金星停著、手沒在按：畫面放慢到每秒 8 張，把手機讓給換聲
+    private var slow: Bool { talk.voicing && touch == 0 && (venus.phase == .resting || venus.phase == .home) }
 
     var body: some View {
         ZStack {
@@ -204,7 +206,7 @@ struct HomeView: View {
     private var home: some View {
         GeometryReader { geo in
             let map = SceneMap(size: geo.size)
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: frozen)) { tl in
+            TimelineView(.animation(minimumInterval: slow ? 1 / 8 : 1 / 30, paused: frozen)) { tl in
                 let now = tl.date
                 let weather = WeatherNow.preview(previewWeather, real: weatherStore.now)
                 let sky = SkyState(date: sceneDate(now), weather: weather)
@@ -230,7 +232,7 @@ struct HomeView: View {
                         ScenePaint.clock(ctx, map: map, date: now, temp: weatherStore.now.temp, t: t)
                     }
                     // 桌上的小模型（SpriteKit 物理）；手勢在下面統一處理
-                    SpriteView(scene: desk, isPaused: away, options: [.allowsTransparency])
+                    SpriteView(scene: desk, isPaused: away || slow, options: [.allowsTransparency])
                         .allowsHitTesting(false)
                         .opacity(show3D ? 0 : 1)
                     Canvas { ctx, _ in
@@ -462,9 +464,14 @@ struct TalkSubtitles: View {
         .animation(.easeInOut(duration: 0.3), value: talk.phase)
     }
 
+    /// 送出後把打字列收起來、鍵盤收掉。只把焦點設成 false 的話，
+    /// 字幕一更新（她開始想、開始講）畫面重畫時，鍵盤常常又自己跳出來
     private func send() {
         guard canSend, talk.send(draft) else { return }
         draft = ""
+        focused = false
+        typing = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }
 
@@ -485,6 +492,9 @@ enum ScenePaint {
         // 星星（跟著真實的天空慢慢轉）
         if sky.starAlpha > 0.01 {
             let rad = Astro.rad, p = Astro.lat * rad
+            // 1400 顆星一顆一顆畫很吃力：照大小和亮度分成幾組，每組一次畫完
+            let levels = 8
+            var groups = [Path](repeating: Path(), count: 3 * levels)
             for s in Astro.stars {
                 let h = (sky.lst - s.ra) * rad
                 let sinAlt = sin(p) * s.sinDec + cos(p) * s.cosDec * cos(h)
@@ -495,9 +505,15 @@ enum ScenePaint {
                 guard map.skyRect.contains(ip) else { continue }
                 let sp = map.pt(ip)
                 let tw = 0.65 + 0.35 * sin(t * (1.2 + hash01(s.seed, 7) * 2) + Double(s.seed))
-                let a = sky.starAlpha * (0.25 + 0.75 * s.mag) * tw
-                let size: CGFloat = s.mag > 0.85 ? 2.2 : (s.mag > 0.4 ? 1.6 : 1.1)
-                ctx.fill(Path(CGRect(x: sp.x - size / 2, y: sp.y - size / 2, width: size, height: size)), with: .color(.white.opacity(a)))
+                let a = (0.25 + 0.75 * s.mag) * tw
+                let k = s.mag > 0.85 ? 2 : (s.mag > 0.4 ? 1 : 0)
+                let size: CGFloat = [1.1, 1.6, 2.2][k]
+                let lv = min(levels - 1, max(0, Int(a * Double(levels))))
+                groups[k * levels + lv].addRect(CGRect(x: sp.x - size / 2, y: sp.y - size / 2, width: size, height: size))
+            }
+            for (i, path) in groups.enumerated() where !path.isEmpty {
+                let a = (Double(i % levels) + 0.5) / Double(levels)
+                ctx.fill(path, with: .color(.white.opacity(sky.starAlpha * a)))
             }
         }
 

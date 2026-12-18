@@ -203,6 +203,9 @@ final class DeskScene: SKScene {
             guard let v = node.physicsBody?.velocity else { return true }
             return hypot(v.dx, v.dy) < 3
         }
+        // 沒人拿、都停著：每秒 30 張就夠；拿著或還在動：60 張比較順
+        let fps = (!still || held != nil) ? 60 : 30
+        if let v = view, v.preferredFramesPerSecond != fps { v.preferredFramesPerSecond = fps }
         if !still || held != nil { restSince = currentTime }
         else if restSince > 0, currentTime - restSince > 2 { restSince = 0; savePositions() }
     }

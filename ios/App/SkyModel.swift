@@ -222,6 +222,9 @@ struct SkyState {
     /// 金星的光：0 = 白（白天），1 = 橘（晚上）
     var venusWarm: Double
 
+    /// 每一格畫面都會算一次，日曆只建一次
+    private static let calendar = Calendar(identifier: .gregorian)
+
     init(date: Date, weather: WeatherNow) {
         self.date = date
         self.weather = weather
@@ -230,7 +233,7 @@ struct SkyState {
         moon = Astro.moon(d)
         venus = Astro.venus(d)
         lst = Astro.lst(d)
-        let doy = Double(Calendar(identifier: .gregorian).ordinality(of: .day, in: .year, for: date) ?? 172)
+        let doy = Double(Self.calendar.ordinality(of: .day, in: .year, for: date) ?? 172)
         season = cos((doy - 172) / 365.25 * 2 * .pi)
         morning = sun.az < 180
         let h = sun.alt

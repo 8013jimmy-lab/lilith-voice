@@ -331,7 +331,9 @@ struct OutdoorView: View {
     var body: some View {
         GeometryReader { geo in
             let map = makeMap(geo.size)
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: scenePhase != .active)) { tl in
+            // 她在換聲、金星停著、手沒在按：放慢到每秒 10 張，把手機讓給換聲
+            let slow = talk.voicing && mode == 0 && (venus.phase == .resting || venus.phase == .home)
+            TimelineView(.animation(minimumInterval: slow ? 1 / 10 : 1 / 30, paused: scenePhase != .active)) { tl in
                 let now = tl.date
                 let weather = WeatherNow.preview(previewWeather, real: weatherStore.now)
                 let sky = SkyState(date: sceneDate(now), weather: weather)
