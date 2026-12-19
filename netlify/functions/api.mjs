@@ -4,6 +4,7 @@
 import { getStore } from "@netlify/blobs";
 import { edgeSpeak } from "../lib/edge-tts.mjs";
 import { LIBRARY } from "../lib/playlists.mjs";
+import { LEDGER_TOOLS, LEDGER_TOOL_NAMES, ledgerRule, applyLedger, ledgerConfirm, ledgerRoute } from "../lib/ledger.mjs";
 
 const store = () => getStore("lilith");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -766,6 +767,8 @@ async function chat(text, opts = {}) {
   const ctxRule = ctx ? (EN
       ? `\n\n【His calendar (from his phone, Taipei time)】\n${ctx}\nUse this when he asks what he has to do, or when it is relevant. Don't invent events that aren't listed.`
       : `\n\n【他的行事曆（手機提供，台北時間）】\n${ctx}\n他問要做什麼、或跟這些有關時參考；沒列出的事不要編。`) : "";
+  // 記帳：這個月花了多少、還剩多少（每次都帶，很短）
+  const moneyRule = brief ? "" : await ledgerRule(store, EN).catch(() => "");
   const sleepNote = brief ? await sleepInfo(opts.wake) : "";
   const briefRule = !brief ? "" : sleepNote + (EN
       ? `\n\n【Morning briefing】He just woke up and his wake-up song finished. In 2–5 short spoken sentences, gently tell him what he has today from the calendar above: most important or earliest first, with times said naturally. If nothing is scheduled, say so lightly. If a 天氣/weather line is given, always add one short natural sentence about today's weather (condition and temperature range; mention rain chance or air quality only if notable, and suggest an umbrella if rain is likely). No lists, no greetings longer than a few words. This overrides the length rule.`
@@ -798,7 +801,7 @@ async function chat(text, opts = {}) {
       (heard ? `\n影片裡聽到的（自動轉文字，可能有錯）：${heard}` : "") +
       `\n他要換下一支或回上一支 Reels，或叫你往上滑、往下滑（Threads 也一樣）時，用 swipe 工具：往上滑 = next，往下滑 = prev。他說「暫停影片」「播放影片」（有講到影片）時，用 swipe 工具 command=prev：它會點一下影片，點一次暫停、再點一次播放。只說「暫停」「播放」「停一下」「繼續播」、沒講影片時，照原本用 media 控制音樂。` +
       `\n他在玩寶可夢 GO、要你點地圖上的寶可夢時：看最後一張畫面，找出寶可夢（不是補給站、道館或他自己的角色），用 swipe 工具 command=tap，x、y 是那隻寶可夢中心在畫面裡的位置（0～1，左上角是 0,0）。有好幾隻就挑離角色最近的。看不到寶可夢就跟他說。進入抓捕畫面後他說丟球，就用 command=throw。`;
-  const system = persona + library + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + timetableRule() + briefRule + screenRule;
+  const system = persona + library + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + moneyRule + timetableRule() + briefRule + screenRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   let reply, by;
   let extra = { actions: [], links: [] };
@@ -816,10 +819,10 @@ async function chat(text, opts = {}) {
 - 他要你提醒、排行程、設鬧鐘、傳訊息、放音樂、暫停或切歌、滑 Reels、開網站、開地圖或導航時，呼叫對應的工具（reminder / event / alarm / message / music / media / swipe / website / maps / app），時間換算成台北時間的絕對時間。呼叫工具的同時，一定也要用一句你平常的口吻告訴他你做了什麼（例如會在幾點提醒他），不要只回工具。
 - 只有他「最新這句話」明確要你做、或是他剛答應你上一句提議（好、可以、放吧）時才呼叫這些工具。這一輪沒有呼叫工具，就絕對不要說「已經在放了」「幫你打開了」。他只是問問題（例如離鬧鐘還有多久）、聊天、說再見或晚安時，絕對不要呼叫；之前做過的事不要再做一次。
 ${didRule}`;
-        const callOpts = { knownIds: knownRule, timeout: 40000, rich: true, debug: true, onEvent: opts.onEvent, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL], cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) };
+        const callOpts = { knownIds: knownRule, timeout: 40000, rich: true, debug: true, onEvent: opts.onEvent, tools: [SEARCH_TOOL, ...ACTION_TOOLS, MEMORY_TOOL, FORGET_TOOL, SELF_TOOL, ...LEDGER_TOOLS], cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg", label: f.ago != null ? (EN ? `(${Math.round(f.ago)}s ago)` : `（${Math.round(f.ago)} 秒前）`) : "" })) };
         let rich = await claude(system + toolRule, contents, 1024, callOpts);
         // 保底：他明明要聽音樂，她卻只講了歌名、沒有呼叫任何動作工具時，強制再叫一次 music 工具
-        const MEMO = ["remember", "shape_self", "forget"];
+        const MEMO = ["remember", "shape_self", "forget", ...LEDGER_TOOL_NAMES];
         if (wantsMusic(text) && !rich.actions.some((a) => !MEMO.includes(a.type))) {
           try {
             const forced = await claude(system + toolRule, contents, 1024, { ...callOpts, onEvent: undefined, timeout: 20000, toolChoice: { type: "tool", name: "music" } });
@@ -847,10 +850,13 @@ ${didRule}`;
         if (selfs.length) await saveTraits(selfs);
         const forgets = rich.actions.filter((a) => a.type === "forget" && a.phrase);
         if (forgets.length) await forgetMemory(forgets);
-        rich.actions = rich.actions.filter((a) => !["remember", "shape_self", "forget"].includes(a.type));
+        // 記帳也在伺服器記
+        const led = await applyLedger(store, rich.actions).catch((e) => (console.log("ledger failed:", e.message), null));
+        rich.actions = rich.actions.filter((a) => !["remember", "shape_self", "forget", ...LEDGER_TOOL_NAMES].includes(a.type));
         const hits = rich.actions.filter((a) => a.query && (a.kind === "music" || a.app === "youtube" || a.app === "netflix") && /watch\?v=|netflix\.com\/watch\//.test(a.url || ""));
         if (hits.length) await saveSongCache(hits).catch(() => {});
         extra = { actions: rich.actions, links: rich.links };
+        if (!reply && led) reply = ledgerConfirm(led, EN);
         if (!reply && forgets.length && !mems.length && !selfs.length) reply = EN ? "Nice, crossed that off." : "好，那件事劃掉了。";
         if (!reply && (mems.length || selfs.length)) reply = EN ? "Mm, I'll remember that." : "嗯，我記住了。";
         if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
@@ -1221,6 +1227,9 @@ export default async (req) => {
       if (!r.ok) return json({ error: "Azure 錯誤 " + r.status + " " + (await r.text()).slice(0, 200) }, 502);
       return new Response(await r.arrayBuffer(), { headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
     }
+
+    // 記帳本：GET 看整本和這個月的整理；POST {"budget":12500} 改每月預算、{"entries":[…]} 整份取代
+    if (route === "ledger") return json(await ledgerRoute(store, req));
 
     // 她記得的事：GET 看全部；POST {"memory":["…","…"]} 整份取代（拿來刪錯的）
     if (route === "memory") {
