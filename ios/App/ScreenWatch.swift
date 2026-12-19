@@ -209,8 +209,19 @@ struct WatchAskIntent: AudioPlaybackIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 沒說話也沒在廣播：安靜結束，不跳錯誤通知
-        if clean.isEmpty && ScreenShared.recentFrames().isEmpty { return .result(value: "") }
+        // 沒說話也沒在廣播：第一次安靜結束，不跳錯誤通知。
+        // 但 10 秒內又是空的，就報錯讓捷徑停下來：捷徑裡如果是「聽寫 → 看著回答」一直重複，
+        // 聽寫馬上結束（沒聽到字）時會一秒一次無限循環
+        if clean.isEmpty && ScreenShared.recentFrames().isEmpty {
+            let now = Date().timeIntervalSince1970
+            let last = UserDefaults.standard.double(forKey: "watchEmptyAt")
+            UserDefaults.standard.set(now, forKey: "watchEmptyAt")
+            if now - last < 10 {
+                UserDefaults.standard.set(0, forKey: "watchEmptyAt")
+                throw VoiceError.badOutput("沒聽到你說話，先停下來")
+            }
+            return .result(value: "")
+        }
         // 等網站回話的這段時間，順便把換聲模型載好。
         // 不念的時候也載：捷徑下一步「Vesper 通知念」會用到，隔很久沒用時可以省掉載入的那 0.6 秒
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
