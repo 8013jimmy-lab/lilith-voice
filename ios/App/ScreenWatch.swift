@@ -267,6 +267,8 @@ final class ShortcutSpeaker {
     private let background: Bool
     private var runner: Task<Void, Never>?
     private var leftover = ""          // 直接播失敗後還沒念的話
+    private var leftURLs: [URL] = []   // 那些話已經換好聲的檔（備案直接用，不用再換一次聲）
+    private var leftMissing = false    // 有一句換聲失敗：備案只好整段重換
     private var failed = false
     private var playingUntil = Date()  // 目前這段大概播到什麼時候
     private let t0 = Date()
@@ -351,9 +353,14 @@ final class ShortcutSpeaker {
                 splitDone = true
                 if let parts = Self.splitFirst(text) { text = parts.0; carry.append((parts.1, false)) }
             }
-            if failed { if !filler { leftover = SpeechQueue.join(leftover, text) }; continue }
-            guard let voiced = try? await Self.voice(text, cacheable: filler, background: background) else { continue }
+            if failed && filler { continue }
+            guard let voiced = try? await Self.voice(text, cacheable: filler, background: background) else {
+                if failed { leftover = SpeechQueue.join(leftover, text); leftMissing = true }
+                continue
+            }
             let url = voiced.0, timing = voiced.1
+            // 直接播已經失敗：後面的句子照樣換聲（跟收網站同時進行），存起來給備案用
+            if failed { leftover = SpeechQueue.join(leftover, text); leftURLs.append(url); continue }
             if firstTiming == nil, !filler { firstTiming = timing.components(separatedBy: "（").first }
             // 查完的話已經到了，「我查一下」就不念
             if filler && q.saidAny { continue }
@@ -374,7 +381,7 @@ final class ShortcutSpeaker {
             } catch {
                 print("[捷徑邊念] 直接播放失敗：\(error)，剩下的最後一起念")
                 failed = true
-                if !filler { leftover = text }
+                if !filler { leftover = text; leftURLs = [url] }
             }
         }
         await wrapUp()
@@ -395,9 +402,32 @@ final class ShortcutSpeaker {
         print("[捷徑邊念] 話比較長，捷徑先回，她接著念")
     }
 
+    /// 備案的聲音：已經換好聲的句子直接接起來（中間停 0.15 秒），不用整段再換一次；接不起來才重換
+    private func backupAudio() async -> Isla.Result? {
+        var all: [Float] = []
+        var sr = 0
+        var ok = !leftURLs.isEmpty && !leftMissing
+        for u in leftURLs where ok {
+            guard let f = try? AVAudioFile(forReading: u),
+                  let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
+                  (try? f.read(into: buf)) != nil, let ch = buf.floatChannelData else { ok = false; break }
+            let r = Int(f.processingFormat.sampleRate)
+            if sr == 0 { sr = r } else if sr != r { ok = false; break }
+            if !all.isEmpty { all += [Float](repeating: 0, count: sr * 15 / 100) }
+            all += Array(UnsafeBufferPointer(start: ch[0], count: Int(buf.frameLength)))
+        }
+        if ok, sr > 0, !all.isEmpty {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("vb-\(UUID().uuidString).wav")
+            if (try? AudioIO.writeWav(all, sr: sr, to: url)) != nil {
+                return Isla.Result(url: url, seconds: Double(all.count) / Double(sr), timing: "", samples: all, sr: sr)
+            }
+        }
+        return try? await Isla.shared.speak(leftover, background: background)
+    }
+
     /// 全部換完、開始播了：剩下沒念出來的補念、記速度、最後一段播完把聲音還回去
     private func wrapUp() async {
-        if failed, !leftover.isEmpty, let r = try? await Isla.shared.speak(leftover, background: background) {
+        if failed, !leftover.isEmpty, let r = await backupAudio() {
             if firstAt != nil {
                 // 已經直接念過幾句：剩下的也直接播（再試一次），不改用通知，免得音量突然變成鈴聲音量
                 let wait = playingUntil.timeIntervalSinceNow
