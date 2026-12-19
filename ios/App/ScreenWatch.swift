@@ -323,10 +323,10 @@ final class ShortcutSpeaker {
     }
 
     /// 直接播；要不到聲音就每 0.3 秒再試。
-    /// 第一句最多等到開始後 12 秒：用 Siri 叫她時，Siri 會先把 App 的聲音（包括耳機待命）打斷，
+    /// 第一句最多等到開始後 7 秒：用 Siri 叫她時，Siri 會先把 App 的聲音（包括耳機待命）打斷，
     /// 要等 Siri 放開，背景才准開始播；有時候 Siri 很晚才放。之後的句子最多等約 3 秒
     private func playRetrying(_ url: URL) async throws {
-        let until = firstAt == nil ? max(Date().addingTimeInterval(3.3), t0.addingTimeInterval(12)) : Date().addingTimeInterval(3.3)
+        let until = firstAt == nil ? max(Date().addingTimeInterval(3.3), t0.addingTimeInterval(7)) : Date().addingTimeInterval(3.3)
         var attempt = 0
         while true {
             do { try IslaPlayer.shared.play(url); return }
