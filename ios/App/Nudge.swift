@@ -454,8 +454,36 @@ final class Nudge: ObservableObject {
             lines.append((r.due.addingTimeInterval(-3 * 3600), "提醒事項：\(r.title) \(Self.dayName(r.due)) \(Self.hm(r.due))"))
         }
         let quiet = { (d: Date) in Self.inQuiet(d, from: self.quietFrom, to: self.quietTo) ? "（安靜時段，不講）" : "" }
-        return lines.filter { $0.0.timeIntervalSince(now) < 30 * 3600 }.sorted { $0.0 < $1.0 }.prefix(12)
+        var out = lines.filter { $0.0.timeIntervalSince(now) < 30 * 3600 }.sorted { $0.0 < $1.0 }.prefix(12)
             .map { "\(Self.dayName($0.0)) \(Self.hm($0.0))  \($0.1)\(quiet($0.0))" }
+        if out.isEmpty { out.append("接下來 30 小時沒有要講的") }
+        // 最後一行：她讀得到什麼（沒東西時才知道是權限、還是 iPhone 沒有那個行事曆）
+        out.append(Self.calendarDiag())
+        return out
+    }
+
+    /// 行事曆讀不讀得到、讀到幾個、有沒有 Google 的
+    nonisolated static func calendarDiag() -> String {
+        let st = EKEventStore.authorizationStatus(for: .event)
+        guard st == .fullAccess else {
+            let why: String
+            switch st {
+            case .writeOnly: why = "只能新增，讀不到（到 iPhone 設定 → Vesper → 行事曆，改成「完整取用」）"
+            case .denied: why = "被拒絕了（到 iPhone 設定 → Vesper → 行事曆，改成「完整取用」）"
+            case .restricted: why = "被限制了"
+            default: why = "還沒給"
+            }
+            let info = Bundle.main.object(forInfoDictionaryKey: "NSCalendarsFullAccessUsageDescription") != nil
+            return "行事曆權限：\(why)" + (info ? "" : "。Info 少了「Privacy - Calendars Full Access Usage Description」，App 沒辦法問你")
+        }
+        let store = EKEventStore()
+        let cals = store.calendars(for: .event)
+        let google = cals.contains { c in
+            let s = (c.source.title + " " + c.title).lowercased()
+            return s.contains("gmail") || s.contains("google")
+        }
+        let n = store.events(matching: store.predicateForEvents(withStart: Date(), end: Date().addingTimeInterval(48 * 3600), calendars: nil)).count
+        return "行事曆：讀得到 \(cals.count) 個（\(google ? "有" : "沒有") Google 的），接下來 48 小時有 \(n) 個行程"
     }
 }
 
