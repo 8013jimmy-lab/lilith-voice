@@ -340,7 +340,7 @@ struct HomeView: View {
             guard launched else { return }
             // 先讓耳機待命把音訊模式設好，再開背景音樂：音樂開始後才換模式，會被打斷重開、啪一聲
             if p == .active { Wake.shared.foreground(); Ambience.shared.start(); NotifySound.clearOld() }
-            else { Ambience.shared.stop() }
+            else { Ambience.shared.stop(); Isla.shared.scheduleIdleUnload() }
         }
         .onDisappear { Ambience.shared.stop() }
         .onAppear { weatherStore.start() }

@@ -54,6 +54,12 @@ final class VoiceEngine {
     /// GPU 版和 CPU 版分開記，前景背景換來換去不會把對方丟掉
     var background = false
     private var loadOrder: [String] = []
+
+    /// 待命閒著時把換聲模型全部放掉（下次叫她時再載）
+    func unloadAll() {
+        loaded.removeAll()
+        loadOrder.removeAll()
+    }
     private var index: [Float] = []      // [indexN * dim]
     private var indexNorms: [Float] = []
     private var indexN = 0

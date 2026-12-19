@@ -34,6 +34,8 @@ actor Isla {
         e.background = bg
         let t = Date()
         try e.preload()
+        lastUse = Date()
+        armIdle()
         print("[Isla] 先載入模型 \(String(format: "%.1f", Date().timeIntervalSince(t))) 秒（\(bg ? "背景 CPU" : "前景 GPU")）")
     }
 
@@ -62,9 +64,40 @@ actor Isla {
         return try await finish(base, background: bg, t0: t0, t1: t1, t2: t2)
     }
 
+    // MARK: 閒著就放掉模型
+    // 耳機待命時 App 一直開著，換聲模型（好幾百 MB）一直留在記憶體，手機記憶體吃緊時容易被系統關掉。
+    // 在背景、90 秒沒用就全部放掉；下次叫她時再載（第一句會慢一點）
+    private var lastUse = Date()
+    private var idleTask: Task<Void, Never>?
+
+    /// 開始計時：90 秒後如果在背景、這段時間都沒用，就把模型放掉
+    nonisolated func scheduleIdleUnload() {
+        Task { await self.armIdle() }
+    }
+
+    private func armIdle() {
+        idleTask?.cancel()
+        idleTask = Task {
+            try? await Task.sleep(nanoseconds: 90_000_000_000)
+            guard !Task.isCancelled else { return }
+            await self.unloadIfIdle()
+        }
+    }
+
+    private func unloadIfIdle() async {
+        guard Date().timeIntervalSince(lastUse) >= 85, engine != nil else { return }
+        let bg = await MainActor.run { UIApplication.shared.applicationState != .active }
+        let talking = await MainActor.run { Talk.shared.active }
+        guard bg, !talking else { return }
+        engine?.unloadAll()
+        print("[Isla] 在背景閒著 90 秒，換聲模型先放掉")
+    }
+
     private func finish(_ base: [Float], background: Bool, t0: Date, t1: Date, t2: Date) throws -> Result {
         let e = try loadEngine()
         e.background = background
+        lastUse = Date()
+        armIdle()
         let s = Settings.shared
         let wav = try e.convert(base, indexRate: s.indexRate, pitchShift: s.pitch)
         let t3 = Date()
