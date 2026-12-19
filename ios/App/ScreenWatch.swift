@@ -446,9 +446,16 @@ final class ShortcutSpeaker {
                 if (try? await playRetrying(r.url)) != nil {
                     playingUntil = Date().addingTimeInterval(r.seconds + 0.3)
                 }
-            } else if let said = try? await VoiceOut.say(r, text: leftover, subtitle: true) {
-                // 一句都還沒念出來：整段發一則通知念
-                playingUntil = Date().addingTimeInterval(said.0 + 0.5)
+            } else if (try? await playRetrying(r.url)) != nil {
+                // 一句都還沒念出來：整段再直接播一次
+                playingUntil = Date().addingTimeInterval(r.seconds + 0.3)
+                await NotifySound.subtitle(fullText.isEmpty ? leftover : fullText, seconds: r.seconds + 2)
+                subtitled = true
+            } else {
+                // 還是播不出來：只跳一則沒聲音的字幕，不改用通知的聲音念。
+                // 通知聲音跟著鈴聲音量，跟直接播（媒體音量）大小不一樣，會忽大忽小
+                await NotifySound.subtitle(fullText.isEmpty ? leftover : fullText, seconds: 10)
+                subtitled = true
             }
         }
         if !subtitled, firstAt != nil, !fullText.isEmpty {
@@ -463,7 +470,7 @@ final class ShortcutSpeaker {
         let ints = IslaPlayer.shared.interrupts.filter { $0.1 >= t0 }
             .map { "\($0.0 ? "打斷" : "放開")\(SpeedLog.secs(t0, $0.1))" }.joined(separator: " ")
         let intInfo = ints.isEmpty ? "" : "・聲音被\(ints) 秒"
-        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? (firstAt == nil ? "直接播失敗，改一次念" : "中途播不出來，剩下的再直接播") : "直接播")\(first)\(sess)\(err)\(tm)\(intInfo)\(early)")
+        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? (firstAt == nil ? "直接播失敗，再試一次" : "中途播不出來，剩下的再直接播") : "直接播")\(first)\(sess)\(err)\(tm)\(intInfo)\(early)")
         runDone = true
         IslaPlayer.shared.release(after: max(0, playingUntil.timeIntervalSinceNow))
     }
