@@ -315,9 +315,15 @@ final class ShortcutSpeaker {
         self.background = background
         IslaPlayer.shared.holding = true   // 段跟段之間不要把聲音還給別的 App
         // 等網站、換聲的同時先把聲音要過來：Siri 剛聽完你說話，聲音常常還沒放開，要不到就每 0.3 秒再要一次
+        // 要到聲音後馬上開始播無聲；iOS 有時要好幾秒才准開始播（紀錄裡 5～8 秒），播不起來就一直再試，最多 12 秒
         Task {
-            for _ in 0..<25 {
-                if (try? IslaPlayer.shared.activate()) != nil { self.sessionAt = Date(); self.startKeepAlive(); return }
+            for _ in 0..<40 {
+                if self.firstAt != nil || self.runDone { return }
+                if (try? IslaPlayer.shared.activate()) != nil {
+                    if self.sessionAt == nil { self.sessionAt = Date() }
+                    self.startKeepAlive()
+                    if self.keepAlive != nil { self.silenceAt = Date(); return }
+                }
                 try? await Task.sleep(nanoseconds: 300_000_000)
             }
         }
@@ -329,6 +335,7 @@ final class ShortcutSpeaker {
     // iOS 就不准她「開始」播（直接播失敗、沒聲音）。捷徑剛開始時是准的，所以一要到聲音就先播無聲，
     // 等第一句好了直接接上，對 iOS 來說是「一直在播」。
     private var keepAlive: AVAudioPlayer?
+    private var silenceAt: Date?       // 無聲開始播的時間（速度紀錄用）
 
     private func startKeepAlive() {
         guard keepAlive == nil, firstAt == nil else { return }
@@ -366,7 +373,8 @@ final class ShortcutSpeaker {
     /// 第一句最多等到開始後 7 秒：用 Siri 叫她時，Siri 會先把 App 的聲音（包括耳機待命）打斷，
     /// 要等 Siri 放開，背景才准開始播；有時候 Siri 很晚才放。之後的句子最多等約 3 秒
     private func playRetrying(_ url: URL) async throws {
-        let until = firstAt == nil ? max(Date().addingTimeInterval(5), t0.addingTimeInterval(7)) : Date().addingTimeInterval(3.3)
+        // 第一句：最多等到開始後 12 秒（現在播不出來只跳字幕、不改用通知念，所以多等幾秒值得）
+        let until = firstAt == nil ? max(Date().addingTimeInterval(5), t0.addingTimeInterval(12)) : Date().addingTimeInterval(3.3)
         var attempt = 0
         while true {
             do { try IslaPlayer.shared.play(url); return }
@@ -493,7 +501,8 @@ final class ShortcutSpeaker {
             await NotifySound.subtitle(fullText, seconds: max(1, playingUntil.timeIntervalSinceNow) + 2)
         }
         let first = firstAt.map { "・開口 \(SpeedLog.secs(t0, $0)) 秒" } ?? ""
-        let sess = sessionAt.map { "・聲音到手 \(SpeedLog.secs(t0, $0)) 秒" } ?? "・聲音一直要不到"
+        let sess = (sessionAt.map { "・聲音到手 \(SpeedLog.secs(t0, $0)) 秒" } ?? "・聲音一直要不到")
+            + (silenceAt.map { "・無聲開播 \(SpeedLog.secs(t0, $0)) 秒" } ?? "")
         let err = playErr.isEmpty ? "" : "・播放錯誤 \(playErr) 重試 \(retries) 次"
         let tm = firstTiming.map { "・第一段 \($0)" } ?? ""
         let early = returnedEarly ? "・話長，捷徑先回" : ""
