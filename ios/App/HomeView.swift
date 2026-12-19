@@ -339,7 +339,8 @@ struct HomeView: View {
         .onChange(of: scenePhase) { _, p in
             guard launched else { return }
             // 先讓耳機待命把音訊模式設好，再開背景音樂：音樂開始後才換模式，會被打斷重開、啪一聲
-            if p == .active { Wake.shared.foreground(); Ambience.shared.start(); NotifySound.clearOld() }
+            if p == .active { KeepAlive.shared.stop(); Wake.shared.foreground(); Ambience.shared.start(); NotifySound.clearOld() }
+            else if p == .background { Ambience.shared.stop(); Isla.shared.scheduleIdleUnload(); KeepAlive.shared.start() }
             else { Ambience.shared.stop(); Isla.shared.scheduleIdleUnload() }
         }
         .onDisappear { Ambience.shared.stop() }

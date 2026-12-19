@@ -93,7 +93,8 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
             self.holding = false
             self.heldReady = false
             if self.player?.isPlaying != true, !Wake.shared.wanted {
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                if KeepAlive.shared.wanted { KeepAlive.shared.start() }   // 背景保持：改回混音模式（音樂恢復大聲），繼續放無聲
+                else { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
             }
         }
     }
@@ -105,7 +106,68 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
             guard let cur = self.player, ObjectIdentifier(cur) == done else { return }
             self.player = nil
             if !Wake.shared.wanted && !self.holding {
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                if KeepAlive.shared.wanted { KeepAlive.shared.start() }
+                else { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+            }
+        }
+    }
+}
+
+/// 背景保持：耳機待命關著時，App 在背景一直放無聲，iOS 就不會把她暫停，捷徑叫她能馬上開口
+/// （不然 iOS 要等 5～8 秒才准她出聲）。跟別的聲音混著放：不壓低、不打斷音樂，不開麥克風，
+/// 也不設「正在播放」，捷徑的暫停照樣送到音樂 App。代價是多耗一點電。
+@MainActor
+final class KeepAlive {
+    static let shared = KeepAlive()
+    private var player: AVAudioPlayer?
+    private var observing = false
+
+    /// 只在 App 不在前景、耳機待命關著、沒在 App 裡對話時才需要
+    var wanted: Bool {
+        !Wake.shared.wanted && UIApplication.shared.applicationState != .active && !Talk.shared.active
+    }
+
+    func start() {
+        guard wanted else { stop(); return }
+        observe()
+        let s = AVAudioSession.sharedInstance()
+        do {
+            if !(s.category == .playback && s.mode == .default && s.categoryOptions == [.mixWithOthers]) {
+                try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            }
+            try s.setActive(true)
+        } catch {
+            print("[KeepAlive] 聲音要不到：\(IslaPlayer.code(error))")
+            return
+        }
+        if player?.isPlaying == true { return }
+        // 省電：最簡單的播放器、8 kHz 單聲道、一個 10 秒的無聲檔一直重複（不開聲音引擎、不做任何運算）
+        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("keepalive-silence-8k.wav")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try? AudioIO.writeWav([Float](repeating: 0, count: 80000), sr: 8000, to: url)
+        }
+        guard let p = try? AVAudioPlayer(contentsOf: url) else { return }
+        p.numberOfLoops = -1
+        if p.play() { player = p; print("[KeepAlive] 背景放無聲") }
+    }
+
+    func stop() {
+        guard player != nil else { return }
+        player?.stop()
+        player = nil
+        print("[KeepAlive] 停")
+    }
+
+    /// 被電話之類打斷：結束後接著放
+    private func observe() {
+        guard !observing else { return }
+        observing = true
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
+            let t = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            guard t == .ended else { return }
+            MainActor.assumeIsolated {
+                if KeepAlive.shared.wanted, !IslaPlayer.shared.holding { KeepAlive.shared.start() }
             }
         }
     }
