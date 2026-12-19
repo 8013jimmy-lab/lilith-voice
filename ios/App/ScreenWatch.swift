@@ -317,11 +317,33 @@ final class ShortcutSpeaker {
         // 等網站、換聲的同時先把聲音要過來：Siri 剛聽完你說話，聲音常常還沒放開，要不到就每 0.3 秒再要一次
         Task {
             for _ in 0..<25 {
-                if (try? IslaPlayer.shared.activate()) != nil { self.sessionAt = Date(); return }
+                if (try? IslaPlayer.shared.activate()) != nil { self.sessionAt = Date(); self.startKeepAlive(); return }
                 try? await Task.sleep(nanoseconds: 300_000_000)
             }
         }
         runner = Task { await self.run() }
+    }
+
+    // MARK: 先放無聲，保住播放權
+    // 隔一陣子沒用她時，模型要重新載入，第一句要等比較久才好。App 在背景、一直沒在播東西，
+    // iOS 就不准她「開始」播（直接播失敗、沒聲音）。捷徑剛開始時是准的，所以一要到聲音就先播無聲，
+    // 等第一句好了直接接上，對 iOS 來說是「一直在播」。
+    private var keepAlive: AVAudioPlayer?
+
+    private func startKeepAlive() {
+        guard keepAlive == nil, firstAt == nil else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("vb-silence.wav")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try? AudioIO.writeWav([Float](repeating: 0, count: 16000), sr: 16000, to: url)
+        }
+        guard let p = try? AVAudioPlayer(contentsOf: url) else { return }
+        p.numberOfLoops = -1
+        if p.play() { keepAlive = p }
+    }
+
+    private func stopKeepAlive() {
+        keepAlive?.stop()
+        keepAlive = nil
     }
 
     private func nextItem() async -> (String, Bool)? {
@@ -344,7 +366,7 @@ final class ShortcutSpeaker {
     /// 第一句最多等到開始後 7 秒：用 Siri 叫她時，Siri 會先把 App 的聲音（包括耳機待命）打斷，
     /// 要等 Siri 放開，背景才准開始播；有時候 Siri 很晚才放。之後的句子最多等約 3 秒
     private func playRetrying(_ url: URL) async throws {
-        let until = firstAt == nil ? max(Date().addingTimeInterval(3.3), t0.addingTimeInterval(7)) : Date().addingTimeInterval(3.3)
+        let until = firstAt == nil ? max(Date().addingTimeInterval(5), t0.addingTimeInterval(7)) : Date().addingTimeInterval(3.3)
         var attempt = 0
         while true {
             do { try IslaPlayer.shared.play(url); return }
@@ -386,6 +408,7 @@ final class ShortcutSpeaker {
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             do {
                 try await playRetrying(url)
+                stopKeepAlive()
                 if firstAt == nil { firstAt = Date() }
                 if !subtitled, !fullText.isEmpty {
                     // 直接播出聲了：跳一則沒聲音的字幕（整段回覆收到之後才知道全文）
@@ -478,12 +501,14 @@ final class ShortcutSpeaker {
             .map { "\($0.0 ? "打斷" : "放開")\(SpeedLog.secs(t0, $0.1))" }.joined(separator: " ")
         let intInfo = ints.isEmpty ? "" : "・聲音被\(ints) 秒"
         SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? (firstAt == nil ? "直接播失敗，再試一次" : "中途播不出來，剩下的再直接播") : "直接播")\(first)\(sess)\(err)\(tm)\(intInfo)\(early)")
+        stopKeepAlive()
         runDone = true
         IslaPlayer.shared.release(after: max(0, playingUntil.timeIntervalSinceNow))
     }
 
     /// 出錯：還沒念的都不念了
     func stop() async {
+        stopKeepAlive()
         q.dropWaiting()
         q.finish()
         runner?.cancel()
