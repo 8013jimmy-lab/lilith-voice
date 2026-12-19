@@ -218,7 +218,7 @@ struct WatchAskIntent: AudioPlaybackIntent {
             UserDefaults.standard.set(now, forKey: "watchEmptyAt")
             if now - last < 10 {
                 UserDefaults.standard.set(0, forKey: "watchEmptyAt")
-                throw VoiceError.badOutput("沒聽到你說話，先停下來")
+                throw PlainError("沒聽到你說話，先停下來")
             }
             return .result(value: "")
         }
@@ -268,6 +268,13 @@ struct WatchAskIntent: AudioPlaybackIntent {
         }
         return .result(value: ScreenWatch.withZh(reply, zh))
     }
+}
+
+/// 捷徑看到的錯誤訊息照原文顯示（VoiceError 會在前面加「模型輸出不對：」）
+struct PlainError: LocalizedError {
+    let msg: String
+    init(_ m: String) { msg = m }
+    var errorDescription: String? { msg }
 }
 
 /// 捷徑 B 邊收邊念：一段換好聲就直接播，播的時候換下一段。
@@ -398,19 +405,19 @@ final class ShortcutSpeaker {
         await wrapUp()
     }
 
-    /// 網站回完：把剩下的交給排隊，等念完（waitUntilDone）或最後一段開始播就回來。
-    /// 最多等到開始後 20 秒：捷徑動作跑太久會被系統停掉，她的話就念到一半斷掉。
-    /// 時間到就先回（對話框先出來），她在背景接著念完
+    /// 網站回完：把剩下的交給排隊，等她全部念完（waitUntilDone）才回到捷徑，
+    /// 免得捷徑下一步「聽寫」在她講到一半時開始、把她的話切掉。
+    /// 只在超過 90 秒時才先回（保險，免得捷徑卡住）
     func finish(rest: String, waitUntilDone: Bool) async {
         q.add(rest)
         q.finish()
-        let deadline = t0.addingTimeInterval(20)
+        let deadline = t0.addingTimeInterval(90)
         while Date() < deadline {
-            if runDone && (!waitUntilDone || playingUntil <= Date()) { return }
+            if runDone && (!waitUntilDone || playingUntil.addingTimeInterval(0.3) <= Date()) { return }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         returnedEarly = true
-        print("[捷徑邊念] 話比較長，捷徑先回，她接著念")
+        print("[捷徑邊念] 超過 90 秒，捷徑先回，她接著念")
     }
 
     /// 備案的聲音：已經換好聲的句子直接接起來（中間停 0.15 秒），不用整段再換一次；接不起來才重換
