@@ -141,7 +141,7 @@ struct NotifySpeakIntent: AudioPlaybackIntent {
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         let r = try await Isla.shared.speak(clean, background: !active)
         let tp = Date()
-        let (secs, how) = try await VoiceOut.say(r, text: clean)
+        let (secs, how) = try await VoiceOut.say(r, text: clean, subtitle: true)
         SpeedLog.add("通知念", start: t0, "\(r.timing)・\(how) \(SpeedLog.secs(tp)) 秒")
         // 等她講完才往下走，免得捷徑馬上又開始聽寫、把她的話蓋掉
         if waitUntilDone {
@@ -155,9 +155,11 @@ struct NotifySpeakIntent: AudioPlaybackIntent {
 /// 捷徑念她的話：先直接播；播不出來才用一則通知的音效念
 enum VoiceOut {
     /// 回傳她講多久（秒）和用什麼方式念的
-    static func say(_ r: Isla.Result, text: String) async throws -> (Double, String) {
+    /// subtitle：直接播成功時也跳一則沒聲音的字幕通知（捷徑用；改用通知念時那則通知本身就是字幕）
+    static func say(_ r: Isla.Result, text: String, subtitle: Bool = false) async throws -> (Double, String) {
         do {
             try await IslaPlayer.shared.play(r.url)
+            if subtitle { await NotifySound.subtitle(text, seconds: r.seconds) }
             return (r.seconds, "直接播")
         } catch {
             print("[Isla] 直接播放失敗：\(error)，改用通知音效")
@@ -250,6 +252,26 @@ enum NotifySound {
     }
 
     /// 這則字幕通知是不是晚到的（比本來該跳的時間晚超過 5 秒）
+    /// 沒聲音的字幕通知：她直接播出聲時用，一段話一則。
+    /// 跟出聲的字幕用同一組（isla-voice），上一則會先收掉；念完後回到 App 或解鎖時也會被收掉，不會堆起來
+    static func subtitle(_ text: String, seconds: Double) async {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        let st = await center.notificationSettings().authorizationStatus
+        guard st == .authorized || st == .provisional else { return }
+        let oldSubs = await center.deliveredNotifications().filter { $0.request.content.threadIdentifier == "isla-voice" }
+        center.removeDeliveredNotifications(withIdentifiers: oldSubs.map { $0.request.identifier })
+        let now = Date().timeIntervalSince1970
+        let c = UNMutableNotificationContent()
+        c.title = "Vesper"
+        c.body = t
+        c.sound = nil
+        c.threadIdentifier = "isla-voice"
+        c.userInfo = ["at": now, "end": now + seconds]
+        try? await center.add(UNNotificationRequest(identifier: "isla-sub-\(Int(now * 1000))", content: c, trigger: nil))
+    }
+
     static func isLate(_ n: UNNotification) -> Bool {
         let at = n.request.content.userInfo["at"] as? Double ?? n.date.timeIntervalSince1970
         return Date().timeIntervalSince1970 - at > 5

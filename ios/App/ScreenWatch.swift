@@ -245,6 +245,7 @@ struct WatchAskIntent: AudioPlaybackIntent {
             catch { json["swipeError"] = error.localizedDescription }
         }
         if let sp {
+            sp.gotFull(reply)
             await sp.finish(rest: (json["rest"] as? String) ?? reply, waitUntilDone: waitUntilDone)
         }
         let zh = await zhTask.value
@@ -276,6 +277,17 @@ final class ShortcutSpeaker {
     private var carry: [(String, Bool)] = []   // 第一句切開後的後半
     private var splitDone = false
     private var firstTiming: String?   // 第一段換聲各花多久
+    var fullText = ""                   // 整段回覆，直接播時拿來跳一則字幕通知
+    private var subtitled = false
+
+    /// 整段回覆收到了：已經開口的話現在就跳字幕
+    func gotFull(_ t: String) {
+        fullText = t
+        guard firstAt != nil, !subtitled, !t.isEmpty else { return }
+        subtitled = true
+        let estimate = Double(t.count) * 0.25 + 2
+        Task { await NotifySound.subtitle(t, seconds: estimate) }
+    }
     private var runDone = false         // 全部換完、最後一段開始播了
     private var returnedEarly = false   // 話太長，捷徑先回、她在背景接著念
 
@@ -350,6 +362,12 @@ final class ShortcutSpeaker {
             do {
                 try await playRetrying(url)
                 if firstAt == nil { firstAt = Date() }
+                if !subtitled, !fullText.isEmpty {
+                    // 直接播出聲了：跳一則沒聲音的字幕（整段回覆收到之後才知道全文）
+                    subtitled = true
+                    let estimate = Double(fullText.count) * 0.25 + 2
+                    Task { await NotifySound.subtitle(self.fullText, seconds: estimate) }
+                }
                 q.markSaid(text, filler: filler)
                 let secs = (try? AVAudioPlayer(contentsOf: url).duration) ?? 0
                 playingUntil = Date().addingTimeInterval(secs + 0.15)
@@ -387,10 +405,14 @@ final class ShortcutSpeaker {
                 if (try? await playRetrying(r.url)) != nil {
                     playingUntil = Date().addingTimeInterval(r.seconds + 0.3)
                 }
-            } else if let said = try? await VoiceOut.say(r, text: leftover) {
+            } else if let said = try? await VoiceOut.say(r, text: leftover, subtitle: true) {
                 // 一句都還沒念出來：整段發一則通知念
                 playingUntil = Date().addingTimeInterval(said.0 + 0.5)
             }
+        }
+        if !subtitled, firstAt != nil, !fullText.isEmpty {
+            subtitled = true
+            await NotifySound.subtitle(fullText, seconds: max(1, playingUntil.timeIntervalSinceNow) + 2)
         }
         let first = firstAt.map { "・開口 \(SpeedLog.secs(t0, $0)) 秒" } ?? ""
         let sess = sessionAt.map { "・聲音到手 \(SpeedLog.secs(t0, $0)) 秒" } ?? "・聲音一直要不到"
