@@ -323,8 +323,14 @@ final class VoiceEngine {
         print("[Isla] 載入 \(key) 完成，\(String(format: "%.1f", Date().timeIntervalSince(t))) 秒")
         loaded[key] = m
         loadOrder.append(key)
-        // 最多同時留 8 個（兩種長度各三個 CPU 模型，加上前景兩個 GPU 音色），省記憶體
-        while loadOrder.count > 8 { loaded.removeValue(forKey: loadOrder.removeFirst()) }
+        // 前景最多同時留 8 個（兩種長度各三個 CPU 模型，加上兩個 GPU 音色）。
+        // 背景（捷徑、鎖定時）系統給的記憶體少很多：GPU 那份先丟，只留這次要用的 3 個，免得被系統關掉
+        if background {
+            for k in loadOrder where k.hasSuffix("/gpu") { loaded.removeValue(forKey: k) }
+            loadOrder.removeAll { $0.hasSuffix("/gpu") }
+        }
+        let cap = background ? 3 : 8
+        while loadOrder.count > cap { loaded.removeValue(forKey: loadOrder.removeFirst()) }
         return m
     }
 
