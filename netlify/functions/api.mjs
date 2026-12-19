@@ -548,7 +548,14 @@ function shorten(t, factor = 1) {
     out += p;
   }
   out = out.trim();
-  return out.length > MAX_CHARS_ * 1.5 ? out.slice(0, MAX_CHARS_) + (EN ? "." : "。") : out;
+  // 第一句本身就很長：整句留著，不從句子中間切（以前超過 1.5 倍就硬切在第 N 個字，念到一半斷掉）。
+  // 只有長到離譜（4 倍）才切，而且切在逗號這類停頓的地方，不切在字中間
+  const HARD = MAX_CHARS_ * 4;
+  if (out.length <= HARD) return out;
+  const head = out.slice(0, HARD);
+  const at = Math.max(...["，", ",", "、", "；", ";", "：", ":", " — ", "—"].map((c) => head.lastIndexOf(c)));
+  const cut = at > MAX_CHARS_ ? head.slice(0, at) : head.slice(0, head.lastIndexOf(" ") > MAX_CHARS_ ? head.lastIndexOf(" ") : HARD);
+  return cut.replace(/[\s，,、；;：:—-]+$/, "") + (EN ? "." : "。");
 }
 
 // 起床時間跟平常比、昨晚幾點接上充電（大概是睡覺時間），給早安簡報用
