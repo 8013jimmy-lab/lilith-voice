@@ -93,6 +93,22 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return true
     }
 
+    /// Vesper 自己開口（Nudge.swift）：念完這段就結束，不打招呼、不開麥克風。
+    /// 正在對話就不插嘴，回傳 false。等她念完才回來。
+    /// voiced：已經換好聲的檔案（Nudge 在耳機待命還開著時先換好，App 在背景才不會在換聲那幾秒沒聲音被暫停）
+    func announce(_ text: String, voiced: URL? = nil) async -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, !active else { return false }
+        endedAt = nil
+        heard = ""; said = ""; zh = ""; note = ""; lingering = false
+        let id = UUID()
+        sessionID = id
+        let task = Task { await run(id, announce: t, voiced: voiced) }
+        session = task
+        await task.value
+        return true
+    }
+
     /// why：為什麼停（她講到一半被停的話記到「速度紀錄」，方便查是誰停的）
     func stop(why: String = "主畫面（點了天空或桌面）") {
         if speaking, let p = player {
@@ -109,7 +125,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         Wake.shared.talkDone()
     }
 
-    private func run(_ id: UUID, typed: String? = nil) async {
+    private func run(_ id: UUID, typed: String? = nil, announce: String? = nil, voiced: URL? = nil) async {
         defer {
             if sessionID == id {
                 phase = .idle
@@ -121,7 +137,7 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 stopListening()
                 player?.stop(); player = nil
                 print("[Talk] 對話結束")
-                if typed != nil, !said.isEmpty { linger() }
+                if typed != nil || announce != nil, !said.isEmpty { linger() }
                 if Wake.shared.wanted { Wake.shared.talkDone() }
                 else { AudioSess.useSoon(.playback, mode: .spokenAudio, options: [.duckOthers], by: "Talk 結束") }
             }
@@ -134,6 +150,21 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         do { try await AudioSess.useOffMain(.playAndRecord, options: Self.talkOptions, by: "Talk 開始") }
         catch { note = "聲音開不起來：\(error.localizedDescription)" }
         if Task.isCancelled || sessionID != id { return }
+        // 她自己開口（課快開始、作業快截止、訊息）：只念這段，不打招呼、不開麥克風
+        if let announce {
+            phase = .speaking
+            said = announce
+            Task { [announce] in
+                let z = await ScreenWatch.translate(announce)
+                if self.said == announce { self.zh = z }
+            }
+            if let voiced {
+                do { try await play(voiced, id: id) } catch { note = "念不出來：\(error.localizedDescription)" }
+            } else {
+                await say(announce, cacheable: false, id: id)
+            }
+            return
+        }
         // 打字問的：不打招呼、不開麥克風，問一次、念完就結束
         if let typed {
             _ = await answer(typed, id: id)

@@ -74,9 +74,13 @@ final class Wake: ObservableObject {
         observe()
         setCommands(pressOn)
         if watchdog == nil {
-            // 每 5 秒看一下：耳機拔掉、換路線之後引擎停了就重開（被別的 App 打斷時不搶）
+            // 每 5 秒看一下：耳機拔掉、換路線之後引擎停了就重開（被別的 App 打斷時不搶）；也順便讓她看要不要主動開口
             watchdog = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
-                Task { @MainActor in Wake.shared.check() }
+                Task { @MainActor in
+                    Wake.shared.check()
+                    // 順便看一下有沒有該主動跟他講的事（Nudge.swift，自己會一分鐘才真的看一次）
+                    Nudge.shared.tick()
+                }
             }
         }
         if interrupted { status = "被別的聲音打斷，回到 App 會接回來"; return }

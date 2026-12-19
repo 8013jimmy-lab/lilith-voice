@@ -7,6 +7,7 @@
   - 用 YouTube Music（他有 YouTube Premium，沒廣告）
 
 ## 還沒做完
+- [x] 她自己開口（12/19：ios/App/Nudge.swift；課前、行程前、作業截止前一晚和前 3 小時、捷徑自動化交來的訊息；要開著耳機叫她）
 - [x] 捷徑的 📅 行程動作（12/18：捷徑 B 和 App 裡叫她會自己讀手機行事曆）
 - [ ] IG（複製文字＋打開 IG）
 - [ ] Gmail / Google 雲端硬碟

@@ -103,6 +103,7 @@ struct SettingsView: View {
                 } header: { Text("耳機叫她（鎖定螢幕也可以）") } footer: {
                     Text("按一下耳機：像暫停音樂那樣按一下，她就開始聽；對話中再按一下就結束。開著的時候 Vesper 會變成「正在播放」的 App，所以別的 App 的音樂會停，按耳機也不會再控制別的 App。\n喊名字：安靜一下之後喊「Vesper」。麥克風會一直開著（橘點），藍牙耳機的音質會變差一點，也比較耗電。\n被電話或別的 App 的音樂打斷後，打開 Vesper 一次就會接回來。")
                 }
+                NudgeSection()
                 Section {
                     Toggle("她講英文時加中文翻譯", isOn: $subZh)
                 } header: { Text("字幕") } footer: {
@@ -235,5 +236,58 @@ nonisolated enum OpenLater {
         UNUserNotificationCenter.current().add(req) { e in
             print("[Notify] 背景開不了，改發通知：\(url.absoluteString) \(e.map { "失敗 \($0)" } ?? "")")
         }
+    }
+}
+
+/// 設定頁：她自己開口（Nudge.swift）
+struct NudgeSection: View {
+    @ObservedObject private var nudge = Nudge.shared
+    @AppStorage("nudgeOn") private var on = true
+    @AppStorage("nudgeLead") private var lead = 10
+    @AppStorage("nudgeSpeaker") private var speaker = false
+    @AppStorage("nudgeQuietFrom") private var quietFrom = 23 * 60 + 30
+    @AppStorage("nudgeQuietTo") private var quietTo = 7 * 60 + 30
+    @AppStorage("wakePress") private var wakePress = false
+    @AppStorage("wakeName") private var wakeName = false
+    @State private var upcoming: [String] = []
+
+    var body: some View {
+        Section {
+            Toggle("課、作業、訊息她自己開口", isOn: $on)
+            if on {
+                Stepper("上課、行程前 \(lead) 分鐘", value: $lead, in: 5...30, step: 5)
+                Toggle("沒戴耳機也念出來", isOn: $speaker)
+                DatePicker("安靜時段從", selection: minutes($quietFrom), displayedComponents: .hourAndMinute)
+                DatePicker("到", selection: minutes($quietTo), displayedComponents: .hourAndMinute)
+                if !(wakePress || wakeName) {
+                    Text("要先打開上面的「按一下耳機叫她」或「喊名字」，App 在背景才醒著、她才會自己開口。")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+                Text("最近：" + nudge.status).font(.caption).foregroundStyle(.secondary)
+                Button("看看接下來會講什麼") {
+                    Task {
+                        // 第一次會問讀行事曆、提醒事項的權限（按允許，背景才讀得到）
+                        await MorningBrief.askAccess()
+                        let l = await nudge.preview()
+                        upcoming = l.isEmpty ? ["接下來 30 小時沒有要講的"] : l
+                    }
+                }
+                ForEach(Array(upcoming.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.caption.monospacedDigit())
+                }
+            }
+        } header: { Text("她自己開口") } footer: {
+            Text("耳機待命開著時，她每分鐘看一下：課開始前、行事曆行程開始前、作業截止前一天晚上 8 點和截止前 3 小時，會自己用聲音說。作業看的是手機行事曆和提醒事項裡標題有「截止、作業、繳交」的。上課中、安靜時段、正在跟她聊天時不講。沒戴耳機時預設只傳一則文字通知。\n訊息：在捷徑的「自動化」選「訊息」或「郵件」，動作加「Vesper 轉告訊息」，她覺得重要才講。LINE、IG 的訊息 iOS 不讓 App 讀。")
+        }
+    }
+
+    /// 一天的第幾分鐘 ⇄ DatePicker 的時間
+    private func minutes(_ m: Binding<Int>) -> Binding<Date> {
+        Binding(
+            get: { Nudge.cal.date(bySettingHour: m.wrappedValue / 60, minute: m.wrappedValue % 60, second: 0, of: Date()) ?? Date() },
+            set: { d in
+                let c = Nudge.cal.dateComponents([.hour, .minute], from: d)
+                m.wrappedValue = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            })
     }
 }
