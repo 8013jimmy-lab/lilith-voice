@@ -297,6 +297,8 @@ final class ShortcutSpeaker {
     private var carry: [(String, Bool)] = []   // 第一句切開後的後半
     private var splitDone = false
     private var firstTiming: String?   // 第一段換聲各花多久
+    private var pieceNo = 0
+    private var checks: [String] = []   // 每句開播半秒後的檢查（速度紀錄用）
     var fullText = ""                   // 整段回覆，直接播時拿來跳一則字幕通知
     private var subtitled = false
 
@@ -418,6 +420,14 @@ final class ShortcutSpeaker {
                 try await playRetrying(url)
                 stopKeepAlive()
                 if firstAt == nil { firstAt = Date() }
+                pieceNo += 1
+                let no = pieceNo, route = IslaPlayer.routeInfo()
+                // 開播半秒後看她是不是還在播（紀錄寫「直接播」但沒聽到聲音時，看得出是哪一步）
+                Task {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    let on = IslaPlayer.shared.isPlaying
+                    if no == 1 || !on { self.checks.append("第\(no)句\(on ? "在播" : "半秒後沒在播")・\(route)") }
+                }
                 if !subtitled, !fullText.isEmpty {
                     // 直接播出聲了：跳一則沒聲音的字幕（整段回覆收到之後才知道全文）
                     subtitled = true
@@ -504,12 +514,14 @@ final class ShortcutSpeaker {
         let sess = (sessionAt.map { "・聲音到手 \(SpeedLog.secs(t0, $0)) 秒" } ?? "・聲音一直要不到")
             + (silenceAt.map { "・無聲開播 \(SpeedLog.secs(t0, $0)) 秒" } ?? "")
         let err = playErr.isEmpty ? "" : "・播放錯誤 \(playErr) 重試 \(retries) 次"
+        if firstAt != nil { try? await Task.sleep(nanoseconds: 600_000_000) }   // 等最後一句的檢查
+        let chk = checks.isEmpty ? "" : "・" + checks.joined(separator: "・")
         let tm = firstTiming.map { "・第一段 \($0)" } ?? ""
         let early = returnedEarly ? "・話長，捷徑先回" : ""
         let ints = IslaPlayer.shared.interrupts.filter { $0.1 >= t0 }
             .map { "\($0.0 ? "打斷" : "放開")\(SpeedLog.secs(t0, $0.1))" }.joined(separator: " ")
         let intInfo = ints.isEmpty ? "" : "・聲音被\(ints) 秒"
-        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? (firstAt == nil ? "直接播失敗，再試一次" : "中途播不出來，剩下的再直接播") : "直接播")\(first)\(sess)\(err)\(tm)\(intInfo)\(early)")
+        SpeedLog.add("看著回答・邊收邊念", start: t0, "\(failed ? (firstAt == nil ? "直接播失敗，再試一次" : "中途播不出來，剩下的再直接播") : "直接播")\(first)\(sess)\(err)\(tm)\(intInfo)\(chk)\(early)")
         stopKeepAlive()
         runDone = true
         IslaPlayer.shared.release(after: max(0, playingUntil.timeIntervalSinceNow))

@@ -11,6 +11,25 @@ final class IslaPlayer: NSObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     /// 捷徑邊收邊念時為 true：一段播完先不把聲音還給別的 App，等最後一段念完才還
     var holding = false
+    /// 她的聲音正在播
+    var isPlaying: Bool { player?.isPlaying == true }
+
+    /// 現在聲音從哪裡出來、音量多少（速度紀錄用）
+    static func routeInfo() -> String {
+        let s = AVAudioSession.sharedInstance()
+        let outs = s.currentRoute.outputs.map { o -> String in
+            switch o.portType {
+            case .builtInSpeaker: return "喇叭"
+            case .builtInReceiver: return "聽筒"
+            case .headphones: return "有線耳機"
+            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: return "藍牙"
+            case .airPlay: return "AirPlay"
+            case .carAudio: return "車上"
+            default: return o.portType.rawValue
+            }
+        }.joined(separator: "+")
+        return "\(outs.isEmpty ? "沒有輸出" : outs)・音量 \(Int(s.outputVolume * 100))%"
+    }
     /// 邊收邊念時聲音已經設好、要到手：後面幾段不再重設模式（重設會讓別的 App 的音樂一下壓低一下放開、她的音量跟著忽大忽小）
     var heldReady = false
     /// 最近被打斷的紀錄（開始/結束, 時間），速度紀錄用
@@ -125,6 +144,7 @@ final class KeepAlive {
     /// 只在 App 不在前景、耳機待命關著、沒在 App 裡對話時才需要
     var wanted: Bool {
         !Wake.shared.wanted && UIApplication.shared.applicationState != .active && !Talk.shared.active
+            && !IslaPlayer.shared.holding && !IslaPlayer.shared.isPlaying   // 她正在講話時不插隊改聲音設定
     }
 
     func start() {
