@@ -750,7 +750,13 @@ async function chat(text, opts = {}) {
     : "";
   // 她幫他放過的歌（從對話紀錄找），讓她知道他的口味
   const played = [...new Set(history.flatMap((m) => (m.actions || []).filter((a) => a.kind === "music").map((a) => a.title)).filter(Boolean))].slice(-20);
-  const taste = played.length ? `\n\n【他最近聽過的歌（你幫他放的）】${played.join("、")}\n他說「放我常聽的」「來點類似的」時參考這些；不用主動提起。` : "";
+  const taste = played.length ? `\n\n【他最近聽過的歌（你幫他放的）】${played.join("、")}\n只有他說「放我常聽的」「剛剛那首」「來點類似的」時才參考這些；其他時候不要從這裡挑歌，也不用主動提起。` : "";
+  // 這次的候選歌：每類隨機抽幾首、避開最近放過的（不然她老是挑同幾首）
+  const recentPlays = [...((await store().get("recentplays", { type: "json" }).catch(() => null)) || []), ...played];
+  const picks = songPicks(recentPlays);
+  const pickRule = !picks ? "" : EN
+    ? `\n\n【Song picks for this time (drawn at random from his library, skipping songs played recently)】\n${picks}\nWhen he wants music but doesn't name a specific song (just "play something", a mood, or a category), pick ONE song from the matching category here, not from memory or the full list. If he names a song or an artist, play what he asked for.`
+    : `\n\n【這次的候選歌（從他的歌單每類隨機抽的，已避開最近放過的）】\n${picks}\n他要聽歌但沒指定哪一首時（只說放歌、某種心情或某一類），從這裡對應的類別挑一首，不要從記憶或整份歌單裡挑。他點名歌名或歌手時，照他說的放。`;
   const shared = await saveYouTube(text).catch(() => null);
   const sharedRule = shared ? `\n\n【他剛剛分享了一個 YouTube ${shared.kind === "playlist" ? "歌單" : "歌曲"}給你】${shared.title || ""}${shared.author ? "（" + shared.author + "）" : ""}。已經幫他存起來了，用一句話自然地回應就好，不要念網址。` : "";
   const lists = ((await store().get("playlists", { type: "json" })) || []).slice(-10);
@@ -761,7 +767,7 @@ async function chat(text, opts = {}) {
     ...((await store().get("songcache", { type: "json" })) || []).slice(-80).map((x) => `${x.q}：${x.url || "https://www.youtube.com/watch?v=" + x.id}`),
     ...((await store().get("songs", { type: "json" })) || []).filter((x) => x.id && x.title).slice(-40).map((x) => `${[x.title, x.author].filter(Boolean).join(" / ")}：https://www.youtube.com/watch?v=${x.id}`),
   ];
-  const knownRule = known.length ? `\n\n【已經找過連結的】\n${known.join("\n")}\n他要放的歌、要看的 Netflix 節目或 YouTube 影片在這裡面時，直接用這個網址（歌：music 工具的 video_url；Netflix／YouTube：app 工具的 url），不要再 web_search。` : "";
+  const knownRule = known.length ? `\n\n【已經找過連結的】\n${known.join("\n")}\n他要放的歌、要看的 Netflix 節目或 YouTube 影片在這裡面時，直接用這個網址（歌：music 工具的 video_url；Netflix／YouTube：app 工具的 url），不要再 web_search。不要因為這裡有連結就挑這些歌：挑歌照【這次的候選歌】。` : "";
   const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n他要你放歌、推薦歌或說「放我喜歡的」時，以這些為口味參考。` : "";
   // 捷徑從手機帶來的今天／明天行事曆（Duet 也會把事情放進行事曆）
   const ctxRule = ctx ? (EN
@@ -778,8 +784,8 @@ async function chat(text, opts = {}) {
   const persona = (await getPersona()) + (traitArr.length ? `\n\n【你自己（他一點一點幫你補上的，比上面的設定新，衝突時以這裡為準）】\n${fmtLv(byLevel(traitArr, "trait"))}` : "");
   // 他全部的歌單（分好類），放在快取的前段：每次都帶著，但很少變
   const library = EN
-    ? `\n\n【His whole music library (from his YouTube Music playlists, sorted by category; title／artist)】\n${LIBRARY}\nWhen he asks you to play or recommend music, "play something I like", or music for a mood (sad, calm, sleep, study, energetic), pick from the matching category here. Don't bring it up unprompted and never read the list out.`
-    : `\n\n【他全部的歌單（從他 YouTube Music 歌單整理、分好類；歌名／歌手）】\n${LIBRARY}\n他要你放歌、推薦歌、說「放我喜歡的」，或要某種心情的歌（難過、安靜、睡前、讀書、有精神）時，從對應的類別挑；標「已下架」的不要選。不用主動提起，也不要整串念出來。`;
+    ? `\n\n【His whole music library (from his YouTube Music playlists, sorted by category; title／artist)】\n${LIBRARY}\nWhen he asks you to play or recommend music, "play something I like", or music for a mood (sad, calm, sleep, study, energetic), pick from the matching category here. Don't bring it up unprompted and never read the whole list out. If he asks what categories there are, or what songs are in one category (e.g. 夢核), you may name the categories and give 3–5 example songs from each.`
+    : `\n\n【他全部的歌單（從他 YouTube Music 歌單整理、分好類；歌名／歌手）】\n${LIBRARY}\n他要你放歌、推薦歌、說「放我喜歡的」，或要某種心情的歌（難過、安靜、睡前、讀書、有精神）時，從對應的類別挑；標「已下架」的不要選。不用主動提起，也不要整串念出來。他問有哪些分類、或某一類（例如夢核）有哪些歌時，可以說出分類名稱，每類舉三到五首。`;
   const memArr = ((await store().get("memory", { type: "json" })) || []).filter((m) => m.fact);
   // 按需回想：背景、習慣一直帶著（放在快取裡）；喜好、雜事只挑跟現在聊的有關的，加上最近幾條
   const core = memArr.filter((m) => ["背景", "習慣"].includes(m.level));
@@ -801,7 +807,7 @@ async function chat(text, opts = {}) {
       (heard ? `\n影片裡聽到的（自動轉文字，可能有錯）：${heard}` : "") +
       `\n他要換下一支或回上一支 Reels，或叫你往上滑、往下滑（Threads 也一樣）時，用 swipe 工具：往上滑 = next，往下滑 = prev。他說「暫停影片」「播放影片」（有講到影片）時，用 swipe 工具 command=prev：它會點一下影片，點一次暫停、再點一次播放。只說「暫停」「播放」「停一下」「繼續播」、沒講影片時，照原本用 media 控制音樂。` +
       `\n他在玩寶可夢 GO、要你點地圖上的寶可夢時：看最後一張畫面，找出寶可夢（不是補給站、道館或他自己的角色），用 swipe 工具 command=tap，x、y 是那隻寶可夢中心在畫面裡的位置（0～1，左上角是 0,0）。有好幾隻就挑離角色最近的。看不到寶可夢就跟他說。進入抓捕畫面後他說丟球，就用 command=throw。`;
-  const system = persona + library + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + moneyRule + timetableRule() + briefRule + screenRule;
+  const system = persona + library + memRule + recallRule + rule + fresh + taste + pickRule + likedRule + knownRule + listRule + sharedRule + ctxRule + moneyRule + timetableRule() + briefRule + screenRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   let reply, by;
   let extra = { actions: [], links: [] };
@@ -855,6 +861,8 @@ ${didRule}`;
         rich.actions = rich.actions.filter((a) => !["remember", "shape_self", "forget", ...LEDGER_TOOL_NAMES].includes(a.type));
         const hits = rich.actions.filter((a) => a.query && (a.kind === "music" || a.app === "youtube" || a.app === "netflix") && /watch\?v=|netflix\.com\/watch\//.test(a.url || ""));
         if (hits.length) await saveSongCache(hits).catch(() => {});
+        const plays = rich.actions.filter((a) => a.kind === "music").map((a) => a.query || a.title).filter(Boolean);
+        if (plays.length) await saveRecentPlays(plays).catch(() => {});
         extra = { actions: rich.actions, links: rich.links };
         if (!reply && led) reply = ledgerConfirm(led, EN);
         if (!reply && forgets.length && !mems.length && !selfs.length) reply = EN ? "Nice, crossed that off." : "好，那件事劃掉了。";
@@ -940,6 +948,38 @@ async function game(req) {
   } catch (e) {
     return gameJson({ error: String(e?.message || e) }, 502);
   }
+}
+
+// 歌單拆成類別：［類別］說明 \n 歌／歌手、歌／歌手…（已下架的不要）
+const CATEGORIES = (() => {
+  const out = [];
+  for (const line of LIBRARY.split("\n")) {
+    const m = line.match(/^［(.+?)］/);
+    if (m) out.push({ name: m[1], songs: [] });
+    else if (out.length && line.trim()) out[out.length - 1].songs.push(...line.split("、").map((x) => x.trim()).filter((x) => x && !x.includes("已下架")));
+  }
+  return out;
+})();
+const songKey = (x) => String(x || "").split("／")[0].replace(/[\s()（）\[\]【】"'-]/g, "").toLowerCase();
+
+// 每類隨機抽 n 首，跳過最近放過的（比對歌名）
+function songPicks(recent, n = 5) {
+  if (!CATEGORIES.length) return "";
+  const done = (recent || []).map((r) => String(r).replace(/[\s()（）\[\]【】"'-]/g, "").toLowerCase()).filter(Boolean);
+  const playedBefore = (song) => { const k = songKey(song); return k.length >= 2 && done.some((d) => d.includes(k)); };
+  return CATEGORIES.map((c) => {
+    const fresh = c.songs.filter((x) => !playedBefore(x));
+    const pool = fresh.length >= n ? fresh : c.songs;
+    const a = [...pool];
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return `［${c.name}］${a.slice(0, n).join("、")}`;
+  }).join("\n");
+}
+
+// 記下最近放過的歌（給 songPicks 避開），留最近 40 首
+async function saveRecentPlays(plays) {
+  const arr = (await store().get("recentplays", { type: "json" })) || [];
+  await store().setJSON("recentplays", [...arr, ...plays].slice(-40));
 }
 
 async function saveSongCache(hits) {
