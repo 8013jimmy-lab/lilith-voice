@@ -294,8 +294,7 @@ final class ShortcutSpeaker {
     private var sessionAt: Date?        // 聲音要到手的時間
     private var playErr = ""            // 直接播第一次失敗的錯誤碼
     private var retries = 0             // 直接播重試了幾次
-    private var carry: [(String, Bool)] = []   // 第一句切開後的後半
-    private var splitDone = false
+    private var files: [String] = []    // 每句聲音檔：幾個字、幾秒、最大聲（速度紀錄用，查沒聲音）
     private var firstTiming: String?   // 第一段換聲各花多久
     private var pieceNo = 0
     private var checks: [String] = []   // 每句開播半秒後的檢查（速度紀錄用）
@@ -356,19 +355,19 @@ final class ShortcutSpeaker {
     }
 
     private func nextItem() async -> (String, Bool)? {
-        if !carry.isEmpty { return carry.removeFirst() }
-        return await q.next()
+        await q.next()
     }
 
-    /// 第一句太長就在第一個逗號切開，先換前半（換聲時間跟長度差不多成正比，開口比較快）
-    private static func splitFirst(_ t: String) -> (String, String)? {
-        let c = Array(t)
-        guard c.count >= 16 else { return nil }
-        for i in 5..<(c.count - 5) where "，,、；;：:".contains(c[i]) {
-            let tail = String(c[(i + 1)...]).trimmingCharacters(in: .whitespaces)
-            return tail.isEmpty ? nil : (String(c[...i]), tail)
+    /// 聲音檔有幾秒、最大聲是滿格的幾 %（0% 就是檔案本身沒聲音）
+    private static func fileInfo(_ url: URL) -> (Double, Int) {
+        guard let f = try? AVAudioFile(forReading: url), f.length > 0,
+              let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
+              (try? f.read(into: buf)) != nil, let ch = buf.floatChannelData else { return (0, 0) }
+        var peak: Float = 0
+        for c in 0..<Int(buf.format.channelCount) {
+            for i in 0..<Int(buf.frameLength) { peak = max(peak, abs(ch[c][i])) }
         }
-        return nil
+        return (Double(f.length) / f.processingFormat.sampleRate, Int((peak * 100).rounded()))
     }
 
     /// 直接播；要不到聲音就每 0.3 秒再試。
@@ -396,13 +395,9 @@ final class ShortcutSpeaker {
 
     private func run() async {
         while let item = await nextItem() {
-            var text = item.0
+            let text = item.0
             let filler = item.1
             if Task.isCancelled { break }
-            if !filler && !splitDone && !failed {
-                splitDone = true
-                if let parts = Self.splitFirst(text) { text = parts.0; carry.append((parts.1, false)) }
-            }
             if failed && filler { continue }
             guard let voiced = try? await Self.voice(text, cacheable: filler, background: background) else {
                 if failed { leftover = SpeechQueue.join(leftover, text); leftMissing = true }
@@ -435,7 +430,8 @@ final class ShortcutSpeaker {
                     Task { await NotifySound.subtitle(self.fullText, seconds: estimate) }
                 }
                 q.markSaid(text, filler: filler)
-                let secs = (try? AVAudioPlayer(contentsOf: url).duration) ?? 0
+                let (secs, peak) = Self.fileInfo(url)
+                files.append("\(text.count)字\(String(format: "%.1f", secs))秒峰\(peak)%")
                 playingUntil = Date().addingTimeInterval(secs + 0.15)
             } catch {
                 print("[捷徑邊念] 直接播放失敗：\(error)，剩下的最後一起念")
@@ -515,7 +511,8 @@ final class ShortcutSpeaker {
             + (silenceAt.map { "・無聲開播 \(SpeedLog.secs(t0, $0)) 秒" } ?? "")
         let err = playErr.isEmpty ? "" : "・播放錯誤 \(playErr) 重試 \(retries) 次"
         if firstAt != nil { try? await Task.sleep(nanoseconds: 600_000_000) }   // 等最後一句的檢查
-        let chk = checks.isEmpty ? "" : "・" + checks.joined(separator: "・")
+        let chk = (checks.isEmpty ? "" : "・" + checks.joined(separator: "・"))
+            + (files.isEmpty ? "" : "・聲音檔 " + files.joined(separator: "／"))
         let tm = firstTiming.map { "・第一段 \($0)" } ?? ""
         let early = returnedEarly ? "・話長，捷徑先回" : ""
         let ints = IslaPlayer.shared.interrupts.filter { $0.1 >= t0 }
