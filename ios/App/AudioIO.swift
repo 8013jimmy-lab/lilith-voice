@@ -107,6 +107,52 @@ enum AudioIO {
         return smoothEdges(res, sr: sr)
     }
 
+    /// 換聲前先縮短句子裡的停頓（例如逗號）：底聲是乾淨的，停頓很好認；
+    /// 換聲後停頓那段會帶一點雜音，tidy 認不出來就整段留著，聽起來停很久。
+    /// 頭尾的空白不動（tidy 會處理），中間超過 maxGap 的空白縮成 maxGap
+    static func shortenPauses(_ a: [Float], sr: Int, maxGap: Double = 0.25) -> [Float] {
+        let win = max(1, sr / 100)                       // 10ms 一格
+        let frames = a.count / win
+        guard frames > 2 else { return a }
+        var peak: Float = 0
+        vDSP_maxmgv(a, 1, &peak, vDSP_Length(a.count))
+        guard peak > 0 else { return a }
+        let thr = peak * 0.01
+        var loud = [Bool](repeating: false, count: frames)
+        for i in 0..<frames {
+            var m: Float = 0
+            a.withUnsafeBufferPointer { vDSP_maxmgv($0.baseAddress! + i * win, 1, &m, vDSP_Length(win)) }
+            loud[i] = m > thr
+        }
+        guard let first = loud.firstIndex(of: true), let last = loud.lastIndex(of: true), last > first else { return a }
+        let gapF = max(1, Int(maxGap * 100))
+        var out: [Float] = []
+        out.reserveCapacity(a.count)
+        out += a[0..<(first * win)]
+        var i = first
+        while i <= last {
+            if !loud[i] {
+                var j = i
+                while j < last && !loud[j] { j += 1 }
+                let n = j - i
+                if n > gapF {
+                    // 留前後各一半，切口在最安靜的中間
+                    let h = gapF / 2
+                    out += a[(i * win)..<((i + h) * win)]
+                    out += a[((j - (gapF - h)) * win)..<(j * win)]
+                } else {
+                    out += a[(i * win)..<(j * win)]
+                }
+                i = j
+            } else {
+                out += a[(i * win)..<((i + 1) * win)]
+                i += 1
+            }
+        }
+        out += a[((last + 1) * win)..<a.count]
+        return out
+    }
+
     /// 開頭結尾不爆音：去掉直流偏移、頭尾各淡入淡出幾毫秒，前面再墊一小段無聲
     /// （聲音從 0 開始，播放器剛啟動、喇叭剛切換時也不會「啪」一聲）
     static func smoothEdges(_ a: [Float], sr: Int, fadeIn: Double = 0.012, fadeOut: Double = 0.02, lead: Double = 0.04) -> [Float] {

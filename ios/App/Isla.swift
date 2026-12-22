@@ -58,7 +58,8 @@ actor Isla {
         async let baseTask = BaseVoice.speak(text)
         try await preload(background: background)
         let t1 = Date()
-        let base = try await baseTask
+        let raw = try await baseTask
+        let base = AudioIO.shortenPauses(raw, sr: 16000)   // 逗號等停頓先縮短（底聲是 16kHz）
         let t2 = Date()
         let bg = await Self.inBackground(background)
         return try await finish(base, background: bg, t0: t0, t1: t1, t2: t2)
