@@ -8,6 +8,8 @@ import UIKit
 struct Desk3DScreen: View {
     var open: (Toy) -> Void
     var close: () -> Void
+    /// 上面蓋著戶外場景（從桌上點進去了）：3D 桌子看不到，停下來不畫，不然一直用 GPU 全速跑
+    var paused = false
     @State private var hint = true
     @State private var resetTick = 0
 
@@ -15,7 +17,7 @@ struct Desk3DScreen: View {
         ZStack(alignment: .topLeading) {
             // 主畫面稍微壓暗，桌子比較跳出來
             Color.black.opacity(0.3).ignoresSafeArea()
-            Desk3DView(open: open, resetTick: resetTick)
+            Desk3DView(open: open, resetTick: resetTick, paused: paused)
                 .ignoresSafeArea()
             Button(action: close) {
                 Image(systemName: "chevron.left")
@@ -59,6 +61,7 @@ struct Desk3DScreen: View {
 struct Desk3DView: UIViewRepresentable {
     var open: (Toy) -> Void
     var resetTick: Int
+    var paused = false
 
     func makeCoordinator() -> Desk3DController { Desk3DController() }
 
@@ -66,7 +69,9 @@ struct Desk3DView: UIViewRepresentable {
         let c = context.coordinator
         c.open = open
         c.resetTick = resetTick
-        return c.makeView()
+        let v = c.makeView()
+        c.setPaused(paused)
+        return v
     }
 
     func updateUIView(_ v: SCNView, context: Context) {
@@ -76,6 +81,7 @@ struct Desk3DView: UIViewRepresentable {
             c.resetTick = resetTick
             c.reset()
         }
+        c.setPaused(paused)
     }
 
     static func dismantleUIView(_ v: SCNView, coordinator: Desk3DController) { coordinator.teardown() }
@@ -152,6 +158,16 @@ final class Desk3DController: NSObject {
         l.add(to: .main, forMode: .common)
         link = l
         return v
+    }
+
+    /// 看不到的時候整個停：畫面不畫、物理和動畫不跑、每格的 tick 也停
+    func setPaused(_ p: Bool) {
+        guard let v = view, v.isPlaying == p else { return }   // 已經是這個狀態就不用動
+        if p { held = nil }
+        scene.isPaused = p
+        v.isPlaying = !p
+        v.rendersContinuously = !p
+        link?.isPaused = p
     }
 
     func teardown() {

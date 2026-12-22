@@ -185,7 +185,8 @@ struct HomeView: View {
         ZStack {
             home
             if show3D {
-                Desk3DScreen(open: { t in openPlace(t, anchor: .center) }, close: { withAnimation(.easeInOut(duration: 0.45)) { show3D = false } })
+                Desk3DScreen(open: { t in openPlace(t, anchor: .center) }, close: { withAnimation(.easeInOut(duration: 0.45)) { show3D = false } },
+                             paused: place != nil)
                     .transition(.opacity.combined(with: .scale(scale: 0.6, anchor: .bottom)))
                     .zIndex(1)
             }
