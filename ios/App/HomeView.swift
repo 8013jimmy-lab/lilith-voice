@@ -351,6 +351,8 @@ struct HomeView: View {
             print("[Vesper] 主畫面出來了")
             try? await Task.sleep(nanoseconds: 700_000_000)
             launched = true
+            // 她自己開口（課前、作業截止）：每 5 秒看一下，耳機待命開不開都一樣
+            Nudge.shared.startTicking()
             // 耳機叫她（按一下、喊名字）：設定有開才會動。
             // 要比背景音樂先：它會換音訊模式，音樂開始後才換會被打斷重開、啪一聲
             Wake.shared.apply()

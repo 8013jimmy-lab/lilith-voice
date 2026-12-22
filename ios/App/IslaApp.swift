@@ -1,4 +1,4 @@
-// App 畫面：設定、試聽
+// App 畫面：設定
 import AVFoundation
 import SwiftUI
 import UserNotifications
@@ -42,10 +42,7 @@ struct SettingsView: View {
     @State private var indexRate = Double(Settings.shared.indexRate)
     @State private var rate = Double(Settings.shared.rate)
     @State private var pitch = Settings.shared.pitch
-    @State private var text = "Hi, it's me. I'm running right on your phone now."
-    @State private var status = "還沒試聽"
-    @State private var busy = false
-    @State private var player: AVAudioPlayer?
+    @State private var status = ""
     @State private var speedLines = SpeedLog.lines
 
     var body: some View {
@@ -83,7 +80,6 @@ struct SettingsView: View {
                             Text("還沒放音樂檔：把檔案改名 VesperBGM（m4a 或 mp3）拖進 Xcode，勾 Vesper App").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    Button("試聽雨聲 5 秒") { Ambience.shared.test() }
                     Text("背景音：" + ambience.status).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         .onAppear { ambience.refreshStatus() }
                 } header: { Text("主畫面") } footer: {
@@ -109,12 +105,6 @@ struct SettingsView: View {
                 } header: { Text("字幕") } footer: {
                     Text("App 裡的字幕、和「Vesper 通知念」「Vesper 看著回答」回傳給「顯示結果」的文字，都會在英文下面多一行中文。她的聲音還是講英文。主畫面右下角的鍵盤可以打字跟她說話。")
                 }
-                Section("試聽") {
-                    TextField("要她說的話", text: $text, axis: .vertical)
-                    Button(busy ? "處理中…" : "▶︎ 用 Vesper 的聲音念") { Task { await speak() } }
-                        .disabled(busy || text.isEmpty)
-                    Text(status).font(.footnote).foregroundStyle(.secondary)
-                }
                 Section {
                     if speedLines.isEmpty {
                         Text("還沒有紀錄：從捷徑叫她一次再回來看").font(.footnote).foregroundStyle(.secondary)
@@ -131,7 +121,6 @@ struct SettingsView: View {
                     Text("最新的在最上面。每行最前面是那段開始的時間，和上一段結束差多少，就是捷徑本身花的時間。")
                 }
                 ScreenWatchSection()
-                ReelMouseSection()
                 Section("聲音") {
                     LabeledContent("音量 \(String(format: "%.2f", volume))") {
                         Slider(value: $volume, in: 0.2...1.5) { _ in Settings.shared.volume = Float(volume) }
@@ -157,6 +146,7 @@ struct SettingsView: View {
                         Settings.shared.password = password
                         status = "已儲存"
                     }
+                    if !status.isEmpty { Text(status).font(.footnote).foregroundStyle(.secondary) }
                 } header: { Text("Aria 底聲（從你的網站取得）") } footer: {
                     Text("沒填或網站連不上時，會改用 iPhone 內建的英文語音當底聲。")
                 }
@@ -166,27 +156,6 @@ struct SettingsView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                 speedLines = SpeedLog.lines
             }
-            .task {
-                status = "載入模型中…"
-                do { try await Isla.shared.warmUp(); status = "模型已載入，可以試聽" }
-                catch { status = "載入失敗：\(error.localizedDescription)" }
-            }
-        }
-    }
-
-    private func speak() async {
-        busy = true
-        defer { busy = false }
-        status = "處理中…"
-        do {
-            let r = try await Isla.shared.speak(text)
-            try AVAudioSession.sharedInstance().setCategory(.playback)
-            try AVAudioSession.sharedInstance().setActive(true)
-            player = try AVAudioPlayer(contentsOf: r.url)
-            player?.play()
-            status = String(format: "%.1f 秒的聲音（%@）", r.seconds, r.timing)
-        } catch {
-            status = "失敗：\(error.localizedDescription)"
         }
     }
 }
@@ -247,8 +216,6 @@ struct NudgeSection: View {
     @AppStorage("nudgeSpeaker") private var speaker = false
     @AppStorage("nudgeQuietFrom") private var quietFrom = 23 * 60 + 30
     @AppStorage("nudgeQuietTo") private var quietTo = 7 * 60 + 30
-    @AppStorage("wakePress") private var wakePress = false
-    @AppStorage("wakeName") private var wakeName = false
     @State private var upcoming: [String] = []
 
     var body: some View {
@@ -259,10 +226,6 @@ struct NudgeSection: View {
                 Toggle("沒戴耳機也念出來", isOn: $speaker)
                 DatePicker("安靜時段從", selection: minutes($quietFrom), displayedComponents: .hourAndMinute)
                 DatePicker("到", selection: minutes($quietTo), displayedComponents: .hourAndMinute)
-                if !(wakePress || wakeName) {
-                    Text("要先打開上面的「按一下耳機叫她」或「喊名字」，App 在背景才醒著、她才會自己開口。")
-                        .font(.footnote).foregroundStyle(.orange)
-                }
                 Text("最近：" + nudge.status).font(.caption).foregroundStyle(.secondary)
                 Button("看看接下來會講什麼") {
                     Task {
@@ -277,7 +240,7 @@ struct NudgeSection: View {
                 }
             }
         } header: { Text("她自己開口") } footer: {
-            Text("耳機待命開著時，她每分鐘看一下：課開始前、行事曆行程開始前、作業截止前一天晚上 8 點和截止前 3 小時，會自己用聲音說。作業看的是手機行事曆和提醒事項裡標題有「截止、作業、繳交」的。上課中、安靜時段、正在跟她聊天時不講。沒戴耳機時預設只傳一則文字通知。\n訊息：在捷徑的「自動化」選「訊息」或「郵件」，動作加「Vesper 轉告訊息」，她覺得重要才講。LINE、IG 的訊息 iOS 不讓 App 讀。")
+            Text("App 在背景時（沒有從多工畫面滑掉），她每分鐘看一下：課開始前、行事曆行程開始前、作業截止前一天晚上 8 點和截止前 3 小時，會自己用聲音說。作業看的是手機行事曆和提醒事項裡標題有「截止、作業、繳交」的。上課中、安靜時段、正在跟她聊天時不講。沒戴耳機時預設只傳一則文字通知。\n訊息：在捷徑的「自動化」選「訊息」或「郵件」，動作加「Vesper 轉告訊息」，她覺得重要才講。LINE、IG 的訊息 iOS 不讓 App 讀。")
         }
     }
 

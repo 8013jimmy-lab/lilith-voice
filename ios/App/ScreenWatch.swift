@@ -170,7 +170,7 @@ private final class OnceBox: @unchecked Sendable {
     }
 }
 
-/// 捷徑動作：把他說的話連同螢幕畫面送給 Vesper，她看完回話（先直接播她的聲音，播不出來才用一則通知念）。
+/// 捷徑動作：把他說的話連同螢幕畫面送給 Vesper，她看完回話（直接播她的聲音，播不出來就只跳字幕）。
 /// 回傳她的話（設定開著、她講英文時，下面多一行中文翻譯），捷徑接「顯示結果」就是字幕對話框。
 struct WatchAskIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Vesper 看著回答"
@@ -278,13 +278,13 @@ struct PlainError: LocalizedError {
 }
 
 /// 捷徑 B 邊收邊念：一段換好聲就直接播，播的時候換下一段。
-/// 直接播不出來（背景搶不到聲音）時，剩下的話最後合成「一則」通知念，不會一句一則跳通知。
+/// 直接播不出來（背景搶不到聲音）時，剩下的話最後接成一段再直接播一次；還是不行就只跳一則字幕通知。
 @MainActor
 final class ShortcutSpeaker {
     let q = SpeechQueue()
     private let background: Bool
     private var runner: Task<Void, Never>?
-    private var leftover = ""          // 直接播失敗後還沒念的話
+    private var leftover = ""          // 直接播失敗後還沒念的話（最後接起來再直接播一次）
     private var leftURLs: [URL] = []   // 那些話已經換好聲的檔（備案直接用，不用再換一次聲）
     private var leftMissing = false    // 有一句換聲失敗：備案只好整段重換
     private var failed = false
@@ -371,10 +371,9 @@ final class ShortcutSpeaker {
     }
 
     /// 直接播；要不到聲音就每 0.3 秒再試。
-    /// 第一句最多等到開始後 7 秒：用 Siri 叫她時，Siri 會先把 App 的聲音（包括耳機待命）打斷，
+    /// 第一句最多等到開始後 12 秒：用 Siri 叫她時，Siri 會先把 App 的聲音（包括耳機待命）打斷，
     /// 要等 Siri 放開，背景才准開始播；有時候 Siri 很晚才放。之後的句子最多等約 3 秒
     private func playRetrying(_ url: URL) async throws {
-        // 第一句：最多等到開始後 12 秒（現在播不出來只跳字幕、不改用通知念，所以多等幾秒值得）
         let until = firstAt == nil ? max(Date().addingTimeInterval(5), t0.addingTimeInterval(12)) : Date().addingTimeInterval(3.3)
         var attempt = 0
         while true {

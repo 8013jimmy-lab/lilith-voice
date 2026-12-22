@@ -12,7 +12,6 @@ final class Ambience: ObservableObject {
     /// 設定頁看得到的狀態，找不到聲音時用來查原因
     @Published private(set) var status = "還沒啟動"
     private var lastError = ""
-    private var testUntil: Date?
 
     private let engine = AVAudioEngine()
     private let bgm = AVAudioPlayerNode()
@@ -48,14 +47,6 @@ final class Ambience: ObservableObject {
         if running { engine.pause() }
         running = false
         refreshStatus()
-    }
-
-    /// 設定頁「試聽雨聲」：不管天氣，大雨 5 秒
-    func test() {
-        testUntil = Date().addingTimeInterval(5)
-        start()
-        if let l = last { update(weather: l.weather, night: l.night, t: l.t, talk: .idle) }
-        else { update(weather: WeatherNow(), night: 0, t: 0, talk: .idle) }
     }
 
     func refreshStatus() {
@@ -182,14 +173,13 @@ final class Ambience: ObservableObject {
     func update(weather w: WeatherNow, night: Double, t: Double, talk: Talk.Phase) {
         last = (w, night, t)
         defer { refreshStatus() }
-        let testing = (testUntil ?? .distantPast) > Date()
         let d = UserDefaults.standard
         let on = d.object(forKey: "ambOn") as? Bool ?? true
         let vol = d.object(forKey: "ambVolume") as? Double ?? 0.6
         let bOn = d.object(forKey: "bgmOn") as? Bool ?? true
         let bVol = d.object(forKey: "bgmVolume") as? Double ?? 0.35
         // 天氣聲、音樂都關掉（或音量 0）：引擎停著，不用一直算聲音
-        let silent = !testing && !(on && vol > 0) && !(bOn && bVol > 0 && bgmFile != nil)
+        let silent = !(on && vol > 0) && !(bOn && bVol > 0 && bgmFile != nil)
         if silent {
             if running { engine.pause(); running = false; print("[Vesper] 背景聲音都是 0，引擎先停著") }
             idle = true
@@ -204,10 +194,10 @@ final class Ambience: ObservableObject {
         case .listening, .thinking: duck = 0.1      // 麥克風開著，盡量安靜
         case .greeting, .speaking: duck = 0.3
         }
-        st.rain = Float(testing ? 1 : w.rain)
+        st.rain = Float(w.rain)
         st.wind = Float(max(0.08, w.windiness, w.rain * 0.3, w.thunder ? 0.4 : 0))
         st.night = Float(night)
-        st.master = Float(testing ? 0.8 : (on ? vol * duck : 0))
+        st.master = Float(on ? vol * duck : 0)
         bgm.volume = Float(bOn ? bVol * duck : 0)
         // 雷聲：跟畫面上的閃電同一組時間，閃完 1～4 秒才傳過來
         if w.thunder {

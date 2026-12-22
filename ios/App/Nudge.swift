@@ -1,7 +1,7 @@
 // Vesper 自己開口：不用叫她，課快開始、作業快截止、重要訊息進來時她直接講。
 //
-// 怎麼做到的：開著「耳機叫她」（按耳機或喊名字）時，App 在背景本來就一直醒著，
-// 所以耳機待命每 5 秒的檢查順便叫 Nudge.tick()，這裡每分鐘看一次有沒有該講的事。
+// 怎麼做到的：App 在背景一直醒著（耳機待命開著時靠待命；關著時靠背景保持放的無聲），
+// Nudge 自己每 5 秒叫一次 tick()，這裡每分鐘看一次有沒有該講的事。
 // 不用推播、不用伺服器另外跑；真的要開口時才問一次網站（讓她用自己的話說，語言跟著中英切換走）。
 //
 // 她看什麼：
@@ -81,7 +81,17 @@ final class Nudge: ObservableObject {
         return c
     }
 
-    // MARK: 每 5 秒被叫一次（耳機待命的 watchdog）
+    // MARK: 每 5 秒被叫一次
+
+    private var timer: Timer?
+
+    /// App 開起來時叫一次。以前只有耳機待命的檢查會叫 tick()，待命關著時她就不會自己開口
+    func startTicking() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            Task { @MainActor in Nudge.shared.tick() }
+        }
+    }
 
     func tick() {
         guard on, !working else { return }
@@ -174,7 +184,7 @@ final class Nudge: ObservableObject {
     private func blocked(_ now: Date, ignoreGap: Bool = false) -> String? {
         if Self.inQuiet(now, from: quietFrom, to: quietTo) { return "安靜時段" }
         if let c = Self.classNow(now) { return "正在上\(c)" }
-        if Talk.shared.active { return "正在跟她說話" }
+        if Talk.shared.active || IslaPlayer.shared.holding || IslaPlayer.shared.isPlaying { return "正在跟她說話" }
         if AVAudioSession.sharedInstance().isOtherAudioPlaying { return "別的 App 在出聲（通話或音樂）" }
         if !ignoreGap, now.timeIntervalSince(lastSpoke) < 180 { return "剛剛才講過" }
         return nil
@@ -235,7 +245,8 @@ final class Nudge: ObservableObject {
         let pw = s.password
         let site = s.siteURL.trimmingCharacters(in: .whitespaces)
         guard !pw.isEmpty, let url = URL(string: site + "/api/chat"),
-              let body = try? JSONSerialization.data(withJSONObject: ["text": prompt]) else { return nil }
+              // nudge：這句不是他說的，伺服器不存進聊天紀錄、不讓她用工具（別人訊息裡的錢、要求不會被當成他的）
+              let body = try? JSONSerialization.data(withJSONObject: ["text": prompt, "nudge": true] as [String: Any]) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")

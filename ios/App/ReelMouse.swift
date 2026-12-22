@@ -264,36 +264,3 @@ struct ReelSwipeIntent: AppIntent {
         return "next"
     }
 }
-
-// MARK: App 畫面上的測試按鈕
-
-struct ReelMouseSection: View {
-    @State private var status = "OPPO 上的「Vesper 滑鼠」要開著"
-    @State private var busy = false
-
-    var body: some View {
-        Section("往上／往下滑（舊 OPPO）") {
-            HStack {
-                Button("⬆︎ 往上滑") { run("next", "往上滑") }.buttonStyle(.bordered)
-                Button("⬇︎ 往下滑") { run("prev", "往下滑") }.buttonStyle(.bordered)
-                Button("歸位") { run("center", "游標歸位") }.buttonStyle(.bordered)
-            }
-            .disabled(busy)
-            Text(status).font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-
-    private func run(_ cmd: String, _ label: String) {
-        busy = true
-        status = "送出中…"
-        Task { @MainActor in
-            do {
-                try await ReelMouse.shared.send(cmd)
-                status = "好了：\(label)"
-            } catch {
-                status = error.localizedDescription
-            }
-            busy = false
-        }
-    }
-}
