@@ -123,6 +123,18 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
         finishPlay()
         if phase != .idle { phase = .idle; level = 0; endedAt = Date() }
         Wake.shared.talkDone()
+        if !Wake.shared.wanted { Self.resumeKeepAlive() }
+    }
+
+    /// 對話結束、耳機待命關著、App 在背景（例如講到一半鎖了螢幕、或她自己開口提醒）：接回背景保持。
+    /// 不然 iOS 會把 App 暫停，下次用捷徑要多等 5～8 秒才出聲，主動提醒也跟著停。
+    /// 排在聲音執行緒最後面（關麥克風、改音訊模式那些做完）再回主執行緒啟動，背景保持的混音設定才不會被蓋掉
+    private static func resumeKeepAlive() {
+        AudioQ.later {
+            Task { @MainActor in
+                if KeepAlive.shared.wanted { KeepAlive.shared.start() }
+            }
+        }
     }
 
     private func run(_ id: UUID, typed: String? = nil, announce: String? = nil, voiced: URL? = nil) async {
@@ -139,7 +151,10 @@ final class Talk: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 print("[Talk] 對話結束")
                 if typed != nil || announce != nil, !said.isEmpty { linger() }
                 if Wake.shared.wanted { Wake.shared.talkDone() }
-                else { AudioSess.useSoon(.playback, mode: .spokenAudio, options: [.duckOthers], by: "Talk 結束") }
+                else {
+                    AudioSess.useSoon(.playback, mode: .spokenAudio, options: [.duckOthers], by: "Talk 結束")
+                    Self.resumeKeepAlive()
+                }
             }
         }
         print("[Talk] 對話開始\(typed != nil ? "（打字）" : "")")
