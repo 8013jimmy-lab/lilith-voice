@@ -734,8 +734,11 @@ async function chat(text, opts = {}) {
   if (watching) text += EN ? " (we're watching my phone screen together)" : "（我們正在一起看我手機上的畫面）";
   if (!text) throw new Error("沒有文字");
   const history = (await store().get("chat", { type: "json" })) || [];
+  // nudge：App 自己要開口（課前提醒、轉告別人傳來的訊息）。這句不是他說的：不存進聊天紀錄、不用工具
+  // （不然別人訊息裡的「花了 300」會被記成他的帳、改到她的記憶）
+  const nudge = !!opts.nudge;
   history.push({ role: "user", text, at: new Date().toISOString() });
-  await store().setJSON("chat", history.slice(-200)); // 先存使用者的話，方便確認請求有送到
+  if (!nudge) await store().setJSON("chat", history.slice(-200)); // 先存使用者的話，方便確認請求有送到
   const contents = history.slice(-12).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
   const rule = EN
     ? `\n\n【Length】This is a voice chat: reply with one or two short sentences, at most ${REPLY_MAX * 0.7 | 0} words.` + LANG_RULE + CATCH_RULE
@@ -757,7 +760,7 @@ async function chat(text, opts = {}) {
   const pickRule = !picks ? "" : EN
     ? `\n\n【Song picks for this time (drawn at random from his library, skipping songs played recently)】\n${picks}\nWhen he wants music but doesn't name a specific song (just "play something", a mood, or a category), pick ONE song from the matching category here, not from memory or the full list. If he names a song or an artist, play what he asked for.`
     : `\n\n【這次的候選歌（從他的歌單每類隨機抽的，已避開最近放過的）】\n${picks}\n他要聽歌但沒指定哪一首時（只說放歌、某種心情或某一類），從這裡對應的類別挑一首，不要從記憶或整份歌單裡挑。他點名歌名或歌手時，照他說的放。`;
-  const shared = await saveYouTube(text).catch(() => null);
+  const shared = nudge ? null : await saveYouTube(text).catch(() => null);
   const sharedRule = shared ? `\n\n【他剛剛分享了一個 YouTube ${shared.kind === "playlist" ? "歌單" : "歌曲"}給你】${shared.title || ""}${shared.author ? "（" + shared.author + "）" : ""}。已經幫他存起來了，用一句話自然地回應就好，不要念網址。` : "";
   const lists = ((await store().get("playlists", { type: "json" })) || []).slice(-10);
   const listRule = lists.length ? `\n\n【他的歌單】\n${lists.map((x) => `- ${x.title || "歌單"}：https://music.youtube.com/watch?list=${x.list}`).join("\n")}\n他要你放他的歌單、或從歌單挑歌時，直接用 website 工具打開對應網址（會直接開始播），不用先問。` : "";
@@ -815,7 +818,7 @@ async function chat(text, opts = {}) {
     // 太慢（逾時）就回「恍神」那句；其他錯誤直接顯示出來（例如金鑰不對）
     by = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
     try {
-      if (useTools()) {
+      if (useTools() && !nudge) {
         const done = history.filter((m) => m.role !== "user" && m.actions && m.actions.length).slice(-5)
           .map((m) => `${m.at ? new Date(m.at).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""} ${m.actions.map((a) => a.type + " " + (a.when || "") + " " + (a.title || a.to || "")).join("、")}`);
         const didRule = done.length ? `【你最近真的執行過的動作（系統紀錄，台北時間）】\n- ${done.join("\n- ")}\n只有這些是真的做過的；他問起時就照這個回答，不要說不確定。` : "【你最近沒有執行過任何提醒、鬧鐘或訊息動作。】";
@@ -869,7 +872,7 @@ ${didRule}`;
         if (!reply && (mems.length || selfs.length)) reply = EN ? "Mm, I'll remember that." : "嗯，我記住了。";
         if (!reply && rich.actions.length) reply = confirmText(rich.actions[0]);
       } else {
-        reply = await claude(system, contents, 300, { onEvent: opts.onEvent, timeout: image || watching ? 20000 : 6000, cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg" })) });
+        reply = await claude(system, contents, 300, { onEvent: opts.onEvent, timeout: image || watching ? 20000 : nudge ? 15000 : 6000, cachePrefix: persona.length + library.length + memRule.length, image, images: frames.map((f) => ({ data: f.data, media_type: f.mime || "image/jpeg" })) });
       }
     } catch (e) {
       if (!isTimeout(e)) throw e;
@@ -878,12 +881,15 @@ ${didRule}`;
   if (!reply) by = "逾時";
   // 說出來的話不要有網址（連結另外給）
   if (reply) reply = reply.replace(/\(?https?:\/\/\S+\)?/g, "").replace(/\s+([，。,.!?！？])/g, "$1").trim();
-  reply = reply ? shorten(reply, brief ? 4 : extra.links.length ? 2.5 : 1) : "嗯……我剛剛恍神了。你再說一次？";
+  // nudge 逾時回空的：App 改用自己寫好的那句，不要她主動開口卻說「我恍神了」
+  reply = reply ? shorten(reply, brief ? 4 : extra.links.length ? 2.5 : 1) : nudge ? "" : "嗯……我剛剛恍神了。你再說一次？";
   const msg = { role: "lilith", text: reply, at: new Date().toISOString(), by };
   if (extra.actions.length) msg.actions = extra.actions;
   if (extra.links.length) msg.links = extra.links;
-  history.push(msg);
-  await store().setJSON("chat", history.slice(-200));
+  if (!nudge) {
+    history.push(msg);
+    await store().setJSON("chat", history.slice(-200));
+  }
   return msg;
 }
 
@@ -1039,20 +1045,9 @@ async function inbox(req, url) {
   return page(`<h2 id="done">✅ 已收到台詞</h2><p>${esc(String(text).slice(0, 200))}</p>`);
 }
 
-// 給捷徑和 App 的回覆：她的話加上扁平欄位；checkVoice = 語音伺服器開著時附上可直接播放的音檔網址（捷徑用）
-async function chatOut(msg, checkVoice) {
-  let v = checkVoice ? (await store().get("voice", { type: "json" })) || {} : {};
-  // 語音伺服器（Colab）關掉時不給 audio，免得捷徑卡在連不到的網址、後面的動作都沒做
-  if (v.url) {
-    // 一定要真的回 {"ok":true} 才算開著（關掉的臨時網址有時會回一般網頁）
-    const ok = await fetch(`${v.url}/health`, { signal: AbortSignal.timeout(2500) })
-      .then((r) => (r.ok ? r.json() : {}))
-      .then((j) => j && j.ok === true)
-      .catch(() => false);
-    console.log("voice server", v.url, ok ? "up" : "down");
-    if (!ok) v = {};
-  }
-  // 沒有語音伺服器時不回傳 audio，讓捷徑的「如果」判斷為沒有值
+// 給捷徑和 App 的回覆：她的話加上扁平欄位。
+// 不再去看 Colab 語音伺服器開了沒、也不給 audio（聲音都在手機上換；以前每次最多多等 2.5 秒）
+function chatOut(msg) {
   // 給捷徑用的扁平欄位：第一個動作（action/title/when/end/location/to/body）與第一個連結（link）
   const flat = {};
   const a = (msg.actions || [])[0];
@@ -1065,7 +1060,7 @@ async function chatOut(msg, checkVoice) {
     }
   }
   if (msg.links?.length) flat.link = msg.links[0].url;
-  return v.url ? { ...msg, ...flat, audio: `${v.url}/tts?key=${encodeURIComponent(v.key)}&text=${encodeURIComponent(msg.text)}` } : { ...msg, ...flat };
+  return { ...msg, ...flat };
 }
 
 // App 邊收邊念：Claude 寫好一句就先送一句，她不用等整段寫完才開口。
@@ -1079,7 +1074,7 @@ function streamChat(text, chatOpts) {
         const sp = sentenceSender(send);
         try {
           const msg = await chat(text, { ...chatOpts, onEvent: sp.on });
-          send({ done: { ...(await chatOut(msg, false)), rest: sp.rest(msg.text) } });
+          send({ done: { ...chatOut(msg), rest: sp.rest(msg.text) } });
         } catch (e) {
           send({ error: e.message || String(e) });
         }
@@ -1201,11 +1196,11 @@ export default async (req) => {
         const img = req.method === "POST" && body.image ? { data: body.image, media_type: body.mime || "image/jpeg" } : null;
         // 螢幕畫面（Vesper App 的「Vesper 看著回答」送來）：frames = [{data, ago}]（最多 4 張），heard = 影片聲音轉的文字
         const frames = req.method === "POST" && Array.isArray(body.frames) ? body.frames.slice(-4).map((f) => ({ data: String(f.data || ""), ago: Number(f.ago) || 0 })) : [];
-        const chatOpts = { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake"), image: img, frames, heard: body.heard };
+        const chatOpts = { ctx: q("ctx"), brief: q("brief") === "1" || q("brief") === true, wake: q("wake"), image: img, frames, heard: body.heard, nudge: req.method === "POST" && body.nudge === true };
         // App 要邊收邊念（stream）：一行一個 JSON —— {say} 寫好的一句、{searching, say} 開始上網查時先講的一句、最後 {done}
         if (req.method === "POST" && body.stream) return streamChat(text, chatOpts);
         const msg = await chat(text, chatOpts);
-        return json(await chatOut(msg, true));
+        return json(chatOut(msg));
       }
       if (req.method === "DELETE") {
         await store().setJSON("chat", []);
