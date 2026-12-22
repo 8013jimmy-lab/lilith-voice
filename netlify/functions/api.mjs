@@ -766,8 +766,8 @@ async function chat(text, opts = {}) {
   const recentPlays = [...((await store().get("recentplays", { type: "json" }).catch(() => null)) || []), ...played];
   const picks = songPicks(recentPlays);
   const pickRule = !picks ? "" : EN
-    ? `\n\n【Song picks for this time (drawn at random from his library, skipping songs played recently)】\n${picks}\nWhen he wants music but doesn't name a specific song (just "play something", a mood, or a category), pick ONE song from the matching category here, not from memory or the full list. If he names a song or an artist, play what he asked for.`
-    : `\n\n【這次的候選歌（從他的歌單每類隨機抽的，已避開最近放過的）】\n${picks}\n他要聽歌但沒指定哪一首時（只說放歌、某種心情或某一類），從這裡對應的類別挑一首，不要從記憶或整份歌單裡挑。他點名歌名或歌手時，照他說的放。`;
+    ? `\n\n【Song picks for this time (drawn at random from his library, skipping songs played recently)】\n${picks}\nWhen he wants music but doesn't name a specific song (just "play something", a mood, or a category), pick ONE song that fits the moment from the matching categories here, not from memory or the full list. If he names a song or an artist, play what he asked for.`
+    : `\n\n【這次的候選歌（從他的歌單每類隨機抽的，已避開最近放過的）】\n${picks}\n他要聽歌但沒指定哪一首時（只說放歌、某種心情或某一類），從這裡對應的類別挑一首適合現在的，不要從記憶或整份歌單裡挑。他點名歌名或歌手時，照他說的放。`;
   const shared = nudge ? null : await saveYouTube(text).catch(() => null);
   const sharedRule = shared ? `\n\n【他剛剛分享了一個 YouTube ${shared.kind === "playlist" ? "歌單" : "歌曲"}給你】${shared.title || ""}${shared.author ? "（" + shared.author + "）" : ""}。已經幫他存起來了，用一句話自然地回應就好，不要念網址。` : "";
   const lists = ((await store().get("playlists", { type: "json" })) || []).slice(-10);
@@ -795,8 +795,8 @@ async function chat(text, opts = {}) {
   const persona = (await getPersona()) + (traitArr.length ? `\n\n【你自己（他一點一點幫你補上的，比上面的設定新，衝突時以這裡為準）】\n${fmtLv(byLevel(traitArr, "trait"))}` : "");
   // 他全部的歌單（分好類），放在快取的前段：每次都帶著，但很少變
   const library = EN
-    ? `\n\n【His whole music library (from his YouTube Music playlists, sorted by category; title／artist)】\n${LIBRARY}\nWhen he asks you to play or recommend music, "play something I like", or music for a mood (sad, calm, sleep, study, energetic), pick from the matching category here. Don't bring it up unprompted and never read the whole list out. If he asks what categories there are, or what songs are in one category (e.g. 夢核), you may name the categories and give 3–5 example songs from each.`
-    : `\n\n【他全部的歌單（從他 YouTube Music 歌單整理、分好類；歌名／歌手）】\n${LIBRARY}\n他要你放歌、推薦歌、說「放我喜歡的」，或要某種心情的歌（難過、安靜、睡前、讀書、有精神）時，從對應的類別挑；標「已下架」的不要選。不用主動提起，也不要整串念出來。他問有哪些分類、或某一類（例如夢核）有哪些歌時，可以說出分類名稱，每類舉三到五首。`;
+    ? `\n\n【His whole music library (from his YouTube Music playlists, sorted by category; title／artist)】\n${LIBRARY}\nWhen he asks you to play or recommend music, "play something I like", or music for a mood (sad, calm, sleep, study, energetic), pick from the matching category here. Categories are by music style; turn a mood into styles: sleep / bedtime → 古典・鋼琴, 夢核・氛圍, Lo-fi・Slowed; sad → 獨立民謠・臥室流行, 華語流行・抒情, 夢幻流行; study / focus → 古典・鋼琴, Lo-fi・Slowed, 遊戲・電影配樂; relaxed / warm → 爵士・溫柔, 夢幻流行, 獨立民謠・臥室流行; energetic / workout → 電子・EDM, 歐美流行, 另類搖滾・經典. Always judge whether the song fits the moment: never play anything loud, fast or upbeat for sleep or winding down (no Oasis, EDM or pop then), and nothing sleepy when he wants energy. Don't bring it up unprompted and never read the whole list out. If he asks what categories there are, or what songs are in one category (e.g. 夢核), you may name the categories and give 3–5 example songs from each.`
+    : `\n\n【他全部的歌單（從他 YouTube Music 歌單整理、分好類；歌名／歌手）】\n${LIBRARY}\n他要你放歌、推薦歌、說「放我喜歡的」，或要某種心情的歌時，從對應的類別挑。類別是照曲風分的，心情要換成曲風：想睡、睡前 → 古典・鋼琴、夢核・氛圍、Lo-fi・Slowed；難過 → 獨立民謠・臥室流行、華語流行・抒情、夢幻流行；讀書、專心 → 古典・鋼琴、Lo-fi・Slowed、遊戲・電影配樂；放鬆、溫暖 → 爵士・溫柔、夢幻流行、獨立民謠・臥室流行；有精神、運動 → 電子・EDM、歐美流行、另類搖滾・經典。每次都要判斷這首歌適不適合現在：要睡覺或想靜下來時，不放大聲、快、很嗨的歌（例如 Oasis、EDM、流行舞曲）；他要有精神時也不放催眠的歌。標「已下架」的不要選。不用主動提起，也不要整串念出來。他問有哪些分類、或某一類（例如夢核）有哪些歌時，可以說出分類名稱，每類舉三到五首。`;
   const memArr = ((await store().get("memory", { type: "json" })) || []).filter((m) => m.fact);
   // 按需回想：背景、習慣一直帶著（放在快取裡）；喜好、雜事只挑跟現在聊的有關的，加上最近幾條
   const core = memArr.filter((m) => ["背景", "習慣"].includes(m.level));
