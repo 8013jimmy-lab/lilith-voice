@@ -135,7 +135,9 @@ final class VoiceEngine {
     }
 
     private func convertOne(_ audio16: [Float], indexRate: Float, pitchShift: Double) throws -> [Float] {
-        let pad = Self.sr16
+        // 前後各鏡像補 1 秒（不到 1 秒的話只能補「長度 - 1」那麼多），換完聲再剪掉「實際補的」長度。
+        // 以前不管補多少都剪 1 秒：不到 1 秒的短句（「好。」「Okay.」）會被剪掉大半，或留下倒放的回音
+        let pad = max(0, min(Self.sr16, audio16.count - 1))
         let x = Self.reflectPad(audio16, pad)
         let fits = config.buckets.filter { $0 * Self.sr16 >= x.count }
         guard let smallest = fits.first else {
@@ -208,8 +210,10 @@ final class VoiceEngine {
         print("[Isla] 音色 \(String(format: "%.1f", Date().timeIntervalSince(t0))) 秒")
         guard let av = out.featureValue(for: "audio")?.multiArrayValue else { throw VoiceError.badOutput("audio") }
         var wav = Array(MLShapedArray<Float>(converting: av).scalars.prefix(pLen * config.upp))
+        // 只留中間原本那段：從補的長度之後開始，留原音的長度（輸出尾巴因為 hop 取整可能短一點，就留到最後）
         let cut = config.sr * pad / Self.sr16
-        if wav.count > 2 * cut { wav = Array(wav[cut..<(wav.count - cut)]) }
+        let end = min(wav.count, cut + config.sr * audio16.count / Self.sr16)
+        if end > cut { wav = Array(wav[cut..<end]) }
         return wav
     }
 
