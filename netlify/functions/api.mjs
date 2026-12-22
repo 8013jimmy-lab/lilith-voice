@@ -229,6 +229,7 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
       const given = ytId(a.video_url);
       const trusted = given && ((opts.knownIds || "").includes(given) || found.includes(given)) ? given : null;
       const id = trusted || found[0] || (await ytFind(a.query));
+      console.log("music pick", a.query, "→", id || "搜尋頁", trusted ? "(模型給的)" : found[0] ? "(搜尋結果)" : "(伺服器找)");
       actions[i] = { type: "open", kind: "music", title: a.query, query: a.query,
         url: id ? `https://music.youtube.com/watch?v=${id}` : `https://music.youtube.com/search?q=${encodeURIComponent(a.query || "")}` };
     }
@@ -353,7 +354,7 @@ const ACTION_TOOLS = [
       type: "object",
       properties: {
         query: { type: "string", description: "Song and artist in its original language, Chinese ones in Chinese characters exactly as in his library (e.g. '周杰倫 晴天'), never pinyin or an English translation. If he only gives a mood or an artist, pick one specific fitting song yourself." },
-        video_url: { type: "string", description: "Only if this song is already listed under 【已經找過連結的】: its youtube.com/watch?v=... URL. Otherwise leave empty (never web_search for it)." },
+        video_url: { type: "string", description: "Leave empty: the server finds the video itself. Only fill it with a youtube.com/watch?v=... URL he just gave you." },
       },
       required: ["query"],
     },
@@ -421,6 +422,13 @@ const ACTION_TOOLS = [
 async function ytFind(q) {
   q = String(q || "").trim();
   if (!q) return null;
+  // 放過或他分享過的歌：直接用記下來的影片，不用再搜
+  const norm = (x) => String(x || "").replace(/[\s/／()（）\[\]【】"'-]/g, "").toLowerCase();
+  const k = norm(q);
+  const cache = ((await store().get("songcache", { type: "json" }).catch(() => null)) || []).filter((x) => x.id && !/^(Netflix|YouTube)：/.test(x.q));
+  const shared = ((await store().get("songs", { type: "json" }).catch(() => null)) || []).filter((x) => x.id && x.title).map((x) => ({ q: [x.title, x.author].filter(Boolean).join(" "), id: x.id }));
+  const hit = [...cache, ...shared].reverse().find((x) => norm(x.q) === k);
+  if (hit) { console.log("ytFind cache", q, hit.id); return hit.id; }
   const t0 = Date.now();
   try {
     const r = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&sp=EgIQAQ%253D%253D`, {
@@ -767,11 +775,11 @@ async function chat(text, opts = {}) {
   const liked = ((await store().get("songs", { type: "json" })) || []).slice(-30).map((x) => [x.title, x.author].filter(Boolean).join(" / ")).filter(Boolean);
   // 找過的歌記起來：下次直接放，不用再 web_search（比較快）
   const known = [
-    ...((await store().get("songcache", { type: "json" })) || []).slice(-80).map((x) => `${x.q}：${x.url || "https://www.youtube.com/watch?v=" + x.id}`),
-    ...((await store().get("songs", { type: "json" })) || []).filter((x) => x.id && x.title).slice(-40).map((x) => `${[x.title, x.author].filter(Boolean).join(" / ")}：https://www.youtube.com/watch?v=${x.id}`),
+    // 只放 Netflix／YouTube 影片；歌不放進來（放了她就一直挑這些歌），歌的連結由伺服器自己從快取找
+    ...((await store().get("songcache", { type: "json" })) || []).filter((x) => /^(Netflix|YouTube)：/.test(x.q)).slice(-60).map((x) => `${x.q}：${x.url || "https://www.youtube.com/watch?v=" + x.id}`),
   ];
   const knownRule = known.length ? `\n\n【已經找過連結的】\n${known.join("\n")}\n他要放的歌、要看的 Netflix 節目或 YouTube 影片在這裡面時，直接用這個網址（歌：music 工具的 video_url；Netflix／YouTube：app 工具的 url），不要再 web_search。不要因為這裡有連結就挑這些歌：挑歌照【這次的候選歌】。` : "";
-  const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n他要你放歌、推薦歌或說「放我喜歡的」時，以這些為口味參考。` : "";
+  const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n只有他說「放我喜歡的」「放我分享給你的」時才從這裡挑；其他時候挑歌照【這次的候選歌】。` : "";
   // 捷徑從手機帶來的今天／明天行事曆（Duet 也會把事情放進行事曆）
   const ctxRule = ctx ? (EN
       ? `\n\n【His calendar (from his phone, Taipei time)】\n${ctx}\nUse this when he asks what he has to do, or when it is relevant. Don't invent events that aren't listed.`
