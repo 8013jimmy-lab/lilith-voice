@@ -224,6 +224,11 @@ async function claude(systemText, contents, maxTokens = 400, opts = {}) {
     for (let i = 0; i < actions.length; i++) {
       const a = actions[i];
       if (a.type !== "music") continue;
+      // 他沒點名歌：她只挑類別，伺服器從那一類隨機挑一首（避開最近放過的）
+      if (!String(a.query || "").trim() || (a.category && String(a.query).trim() === a.category)) {
+        const song = await randomSong(a.category);
+        if (song) { console.log("music random", a.category, "→", song); a.query = song; }
+      }
       // 沒有現成的影片 ID：伺服器自己去 YouTube 搜一次（比讓 Claude web_search 快好幾秒）
       // 模型給的影片編號只有在【已經找過連結的】或這次搜尋結果裡才信，其他的多半是編的（會放錯歌或放不出來）
       const given = ytId(a.video_url);
@@ -349,14 +354,15 @@ const ACTION_TOOLS = [
   },
   {
     name: "music",
-    description: "Play music on the user's iPhone (YouTube Music). Do NOT web_search for songs: just give the song and artist, the server finds the video itself and it starts playing directly. Call it whenever his latest message shows he wants to hear music or a song now, however he phrases it and whatever the mood or context (to sleep, study, relax, work out, a rainy night, etc.), or when he just agreed (好、可以、放吧、嗯好) to music you offered in your previous reply. Examples: 放歌、放一首、再放一首、來首歌、放點音樂、我想聽歌、幫我放一點要睡覺的音樂、放點讀書時聽的、來點輕鬆的. If he names no song, pick one fitting song yourself and call this tool; never only name, suggest or announce a song in your reply without calling it. If you say you're playing something, you must have called it. Exception: 下一首/上一首 of what is already playing is the media tool. Not for just talking about music (e.g. asking what you like to listen to).",
+    description: "Play music on the user's iPhone (YouTube Music). Do NOT web_search for songs. If he names a song or an artist, set query. If he just wants music, a mood or a style, set category to the ONE style that fits the moment and leave query empty: the server plays a random song from that style. Then don't name a song in your reply (you don't know which one); just say what kind of music, e.g. 放點夢核給你. Call it whenever his latest message shows he wants to hear music or a song now, however he phrases it and whatever the mood or context (to sleep, study, relax, work out, a rainy night, etc.), or when he just agreed (好、可以、放吧、嗯好) to music you offered in your previous reply. Examples: 放歌、放一首、再放一首、來首歌、放點音樂、我想聽歌、幫我放一點要睡覺的音樂、放點讀書時聽的、來點輕鬆的. If he names no song, pick one fitting song yourself and call this tool; never only name, suggest or announce a song in your reply without calling it. If you say you're playing something, you must have called it. Exception: 下一首/上一首 of what is already playing is the media tool. Not for just talking about music (e.g. asking what you like to listen to).",
     input_schema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Song and artist in its original language, Chinese ones in Chinese characters exactly as in his library (e.g. '周杰倫 晴天'), never pinyin or an English translation. If he only gives a mood or an artist, pick one specific fitting song yourself." },
+        query: { type: "string", description: "Song and artist in its original language, Chinese ones in Chinese characters exactly as in his library (e.g. '周杰倫 晴天'), never pinyin or an English translation. Only when he names a song or an artist; otherwise leave empty and set category." },
+        category: { type: "string", enum: LIBRARY.split("\n").filter((l) => l.startsWith("［")).map((l) => l.match(/^［(.+?)］/)[1]), description: "When he doesn't name a song: the music style that fits what he asked and the moment (mood → style as in the library rules; never something loud or fast for sleep)." },
         video_url: { type: "string", description: "Leave empty: the server finds the video itself. Only fill it with a youtube.com/watch?v=... URL he just gave you." },
       },
-      required: ["query"],
+      required: [],
     },
   },
   {
@@ -762,12 +768,6 @@ async function chat(text, opts = {}) {
   // 她幫他放過的歌（從對話紀錄找），讓她知道他的口味
   const played = [...new Set(history.flatMap((m) => (m.actions || []).filter((a) => a.kind === "music").map((a) => a.title)).filter(Boolean))].slice(-20);
   const taste = played.length ? `\n\n【他最近聽過的歌（你幫他放的）】${played.join("、")}\n只有他說「放我常聽的」「剛剛那首」「來點類似的」時才參考這些；其他時候不要從這裡挑歌，也不用主動提起。` : "";
-  // 這次的候選歌：每類隨機抽幾首、避開最近放過的（不然她老是挑同幾首）
-  const recentPlays = [...((await store().get("recentplays", { type: "json" }).catch(() => null)) || []), ...played];
-  const picks = songPicks(recentPlays);
-  const pickRule = !picks ? "" : EN
-    ? `\n\n【Song picks for this time (drawn at random from his library, skipping songs played recently)】\n${picks}\nWhen he wants music but doesn't name a specific song (just "play something", a mood, or a category), pick ONE song that fits the moment from the matching categories here, not from memory or the full list. If he names a song or an artist, play what he asked for.`
-    : `\n\n【這次的候選歌（從他的歌單每類隨機抽的，已避開最近放過的）】\n${picks}\n他要聽歌但沒指定哪一首時（只說放歌、某種心情或某一類），從這裡對應的類別挑一首適合現在的，不要從記憶或整份歌單裡挑。他點名歌名或歌手時，照他說的放。`;
   const shared = nudge ? null : await saveYouTube(text).catch(() => null);
   const sharedRule = shared ? `\n\n【他剛剛分享了一個 YouTube ${shared.kind === "playlist" ? "歌單" : "歌曲"}給你】${shared.title || ""}${shared.author ? "（" + shared.author + "）" : ""}。已經幫他存起來了，用一句話自然地回應就好，不要念網址。` : "";
   const lists = ((await store().get("playlists", { type: "json" })) || []).slice(-10);
@@ -778,8 +778,8 @@ async function chat(text, opts = {}) {
     // 只放 Netflix／YouTube 影片；歌不放進來（放了她就一直挑這些歌），歌的連結由伺服器自己從快取找
     ...((await store().get("songcache", { type: "json" })) || []).filter((x) => /^(Netflix|YouTube)：/.test(x.q)).slice(-60).map((x) => `${x.q}：${x.url || "https://www.youtube.com/watch?v=" + x.id}`),
   ];
-  const knownRule = known.length ? `\n\n【已經找過連結的】\n${known.join("\n")}\n他要放的歌、要看的 Netflix 節目或 YouTube 影片在這裡面時，直接用這個網址（歌：music 工具的 video_url；Netflix／YouTube：app 工具的 url），不要再 web_search。不要因為這裡有連結就挑這些歌：挑歌照【這次的候選歌】。` : "";
-  const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n只有他說「放我喜歡的」「放我分享給你的」時才從這裡挑；其他時候挑歌照【這次的候選歌】。` : "";
+  const knownRule = known.length ? `\n\n【已經找過連結的】\n${known.join("\n")}\n他要放的歌、要看的 Netflix 節目或 YouTube 影片在這裡面時，直接用這個網址（歌：music 工具的 video_url；Netflix／YouTube：app 工具的 url），不要再 web_search。不要因為這裡有連結就挑這些歌：沒點名的時候只選類別（music 工具的 category），伺服器會隨機挑。` : "";
+  const likedRule = liked.length ? `\n\n【他分享給你、喜歡的歌】${liked.join("、")}\n只有他說「放我喜歡的」「放我分享給你的」時才從這裡挑；其他時候沒點名的時候只選類別（music 工具的 category），伺服器會隨機挑。` : "";
   // 捷徑從手機帶來的今天／明天行事曆（Duet 也會把事情放進行事曆）
   const ctxRule = ctx ? (EN
       ? `\n\n【His calendar (from his phone, Taipei time)】\n${ctx}\nUse this when he asks what he has to do, or when it is relevant. Don't invent events that aren't listed.`
@@ -795,8 +795,8 @@ async function chat(text, opts = {}) {
   const persona = (await getPersona()) + (traitArr.length ? `\n\n【你自己（他一點一點幫你補上的，比上面的設定新，衝突時以這裡為準）】\n${fmtLv(byLevel(traitArr, "trait"))}` : "");
   // 他全部的歌單（分好類），放在快取的前段：每次都帶著，但很少變
   const library = EN
-    ? `\n\n【His whole music library (from his YouTube Music playlists, sorted by category; title／artist)】\n${LIBRARY}\nWhen he asks you to play or recommend music, "play something I like", or music for a mood (sad, calm, sleep, study, energetic), pick from the matching category here. Categories are by music style; turn a mood into styles: sleep / bedtime → 古典・鋼琴, 夢核・氛圍, Lo-fi・Slowed; sad → 獨立民謠・臥室流行, 華語流行・抒情, 夢幻流行; study / focus → 古典・鋼琴, Lo-fi・Slowed, 遊戲・電影配樂; relaxed / warm → 爵士・溫柔, 夢幻流行, 獨立民謠・臥室流行; energetic / workout → 電子・EDM, 歐美流行, 另類搖滾・經典. Always judge whether the song fits the moment: never play anything loud, fast or upbeat for sleep or winding down (no Oasis, EDM or pop then), and nothing sleepy when he wants energy. Don't bring it up unprompted and never read the whole list out. If he asks what categories there are, or what songs are in one category (e.g. 夢核), you may name the categories and give 3–5 example songs from each.`
-    : `\n\n【他全部的歌單（從他 YouTube Music 歌單整理、分好類；歌名／歌手）】\n${LIBRARY}\n他要你放歌、推薦歌、說「放我喜歡的」，或要某種心情的歌時，從對應的類別挑。類別是照曲風分的，心情要換成曲風：想睡、睡前 → 古典・鋼琴、夢核・氛圍、Lo-fi・Slowed；難過 → 獨立民謠・臥室流行、華語流行・抒情、夢幻流行；讀書、專心 → 古典・鋼琴、Lo-fi・Slowed、遊戲・電影配樂；放鬆、溫暖 → 爵士・溫柔、夢幻流行、獨立民謠・臥室流行；有精神、運動 → 電子・EDM、歐美流行、另類搖滾・經典。每次都要判斷這首歌適不適合現在：要睡覺或想靜下來時，不放大聲、快、很嗨的歌（例如 Oasis、EDM、流行舞曲）；他要有精神時也不放催眠的歌。標「已下架」的不要選。不用主動提起，也不要整串念出來。他問有哪些分類、或某一類（例如夢核）有哪些歌時，可以說出分類名稱，每類舉三到五首。`;
+    ? `\n\n【His whole music library (from his YouTube Music playlists, sorted by category; title／artist)】\n${LIBRARY}\nWhen he asks you to play or recommend music, "play something I like", or music for a mood (sad, calm, sleep, study, energetic), choose the ONE style that fits and call the music tool with that category (the server picks a random song from it); only name a song when he asked for that song or artist. Categories are by music style; turn a mood into styles: sleep / bedtime → 古典・鋼琴, 夢核・氛圍, Lo-fi・Slowed; sad → 獨立民謠・臥室流行, 華語流行・抒情, 夢幻流行; study / focus → 古典・鋼琴, Lo-fi・Slowed, 遊戲・電影配樂; relaxed / warm → 爵士・溫柔, 夢幻流行, 獨立民謠・臥室流行; energetic / workout → 電子・EDM, 歐美流行, 另類搖滾・經典. Always judge whether the song fits the moment: never play anything loud, fast or upbeat for sleep or winding down (no Oasis, EDM or pop then), and nothing sleepy when he wants energy. Don't bring it up unprompted and never read the whole list out. If he asks what categories there are, or what songs are in one category (e.g. 夢核), you may name the categories and give 3–5 example songs from each.`
+    : `\n\n【他全部的歌單（從他 YouTube Music 歌單整理、分好類；歌名／歌手）】\n${LIBRARY}\n他要你放歌、推薦歌、說「放我喜歡的」，或要某種心情的歌時，選一個最適合的類別，用 music 工具的 category 傳過去（伺服器會從那一類隨機挑一首）；只有他點名歌名或歌手時才自己填歌名。類別是照曲風分的，心情要換成曲風：想睡、睡前 → 古典・鋼琴、夢核・氛圍、Lo-fi・Slowed；難過 → 獨立民謠・臥室流行、華語流行・抒情、夢幻流行；讀書、專心 → 古典・鋼琴、Lo-fi・Slowed、遊戲・電影配樂；放鬆、溫暖 → 爵士・溫柔、夢幻流行、獨立民謠・臥室流行；有精神、運動 → 電子・EDM、歐美流行、另類搖滾・經典。每次都要判斷這首歌適不適合現在：要睡覺或想靜下來時，不放大聲、快、很嗨的歌（例如 Oasis、EDM、流行舞曲）；他要有精神時也不放催眠的歌。標「已下架」的不要選。不用主動提起，也不要整串念出來。他問有哪些分類、或某一類（例如夢核）有哪些歌時，可以說出分類名稱，每類舉三到五首。`;
   const memArr = ((await store().get("memory", { type: "json" })) || []).filter((m) => m.fact);
   // 按需回想：背景、習慣一直帶著（放在快取裡）；喜好、雜事只挑跟現在聊的有關的，加上最近幾條
   const core = memArr.filter((m) => ["背景", "習慣"].includes(m.level));
@@ -818,7 +818,7 @@ async function chat(text, opts = {}) {
       (heard ? `\n影片裡聽到的（自動轉文字，可能有錯）：${heard}` : "") +
       `\n他要換下一支或回上一支 Reels，或叫你往上滑、往下滑（Threads 也一樣）時，用 swipe 工具：往上滑 = next，往下滑 = prev。他說「暫停影片」「播放影片」（有講到影片）時，用 swipe 工具 command=prev：它會點一下影片，點一次暫停、再點一次播放。只說「暫停」「播放」「停一下」「繼續播」、沒講影片時，照原本用 media 控制音樂。` +
       `\n他在玩寶可夢 GO、要你點地圖上的寶可夢時：看最後一張畫面，找出寶可夢（不是補給站、道館或他自己的角色），用 swipe 工具 command=tap，x、y 是那隻寶可夢中心在畫面裡的位置（0～1，左上角是 0,0）。有好幾隻就挑離角色最近的。看不到寶可夢就跟他說。進入抓捕畫面後他說丟球，就用 command=throw。`;
-  const system = persona + library + memRule + recallRule + rule + fresh + taste + pickRule + likedRule + knownRule + listRule + sharedRule + ctxRule + moneyRule + timetableRule() + briefRule + screenRule;
+  const system = persona + library + memRule + recallRule + rule + fresh + taste + likedRule + knownRule + listRule + sharedRule + ctxRule + moneyRule + timetableRule() + briefRule + screenRule;
   const isTimeout = (e) => e.name === "TimeoutError" || e.name === "AbortError";
   let reply, by;
   let extra = { actions: [], links: [] };
@@ -976,21 +976,19 @@ const CATEGORIES = (() => {
 })();
 const songKey = (x) => String(x || "").split("／")[0].replace(/[\s()（）\[\]【】"'-]/g, "").toLowerCase();
 
-// 每類隨機抽 n 首，跳過最近放過的（比對歌名）
-function songPicks(recent, n = 5) {
-  if (!CATEGORIES.length) return "";
-  const done = (recent || []).map((r) => String(r).replace(/[\s()（）\[\]【】"'-]/g, "").toLowerCase()).filter(Boolean);
-  const playedBefore = (song) => { const k = songKey(song); return k.length >= 2 && done.some((d) => d.includes(k)); };
-  return CATEGORIES.map((c) => {
-    const fresh = c.songs.filter((x) => !playedBefore(x));
-    const pool = fresh.length >= n ? fresh : c.songs;
-    const a = [...pool];
-    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
-    return `［${c.name}］${a.slice(0, n).join("、")}`;
-  }).join("\n");
+// 從某一類隨機挑一首（跳過最近放過的 40 首、已下架的），回傳「歌名 歌手」給 ytFind 搜
+async function randomSong(category) {
+  const c = CATEGORIES.find((x) => x.name === category) || CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)];
+  if (!c || !c.songs.length) return null;
+  const recent = ((await store().get("recentplays", { type: "json" }).catch(() => null)) || []).map((r) => String(r).replace(/[\s()（）\[\]【】"'-]/g, "").toLowerCase());
+  const playedBefore = (song) => { const k = songKey(song); return k.length >= 2 && recent.some((d) => d.includes(k)); };
+  const pool = c.songs.filter((x) => !playedBefore(x));
+  const from = pool.length ? pool : c.songs;
+  const pick = from[Math.floor(Math.random() * from.length)];
+  return pick.replace("／", " ").replace(/\s+/g, " ").trim();
 }
 
-// 記下最近放過的歌（給 songPicks 避開），留最近 40 首
+// 記下最近放過的歌（給 randomSong 避開），留最近 40 首
 async function saveRecentPlays(plays) {
   const arr = (await store().get("recentplays", { type: "json" })) || [];
   await store().setJSON("recentplays", [...arr, ...plays].slice(-40));
