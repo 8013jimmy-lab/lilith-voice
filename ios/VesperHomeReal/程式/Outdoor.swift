@@ -116,6 +116,7 @@ struct OutdoorView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// 晚上的篝火換成寫實的第一人稱（CampReal.swift）；資料檔不在的時候用原本的
     @State private var realCamp = false
+    @State private var campBroken = false        // 圖讀不進來：這次就用原本的畫面
     private static let launch = Date()
 
     init(toy: Toy, close: @escaping () -> Void) {
@@ -139,7 +140,7 @@ struct OutdoorView: View {
     var body: some View {
         ZStack {
             if realCamp {
-                CampNightView(game: game, venus: venus)
+                CampNightView(game: game, venus: venus, broken: { campBroken = true; realCamp = false })
                     .overlay(alignment: .topLeading) { topBar }
                     .overlay(alignment: .bottom) { TalkSubtitles(talk: talk).padding(.bottom, 110) }
                     .background(Color.black)
@@ -155,7 +156,7 @@ struct OutdoorView: View {
             guard CampFiles.ready else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
-                let night = CampLook.isNight()
+                let night = CampLook.isNight() && !campBroken
                 if night != realCamp, venus.phase == .home {
                     withAnimation(.easeInOut(duration: 1.5)) { realCamp = night }
                     if !night { game.hint = "點火堆加柴；按住旁邊的地上烤棉花糖" }

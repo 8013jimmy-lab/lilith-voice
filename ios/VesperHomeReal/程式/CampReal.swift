@@ -168,6 +168,8 @@ final class CampLook: ObservableObject {
     private(set) var clock = 0.0
     private var last = CACurrentMediaTime(), firstFrame = true
     private(set) var fade = 0.0
+    private var frameTime = 1.0 / 60.0
+    var broken: () -> Void = {}            // 圖讀不進來：換回原本的畫面
 
     /// 金星平常待的地方：正前方兩棵樹中間的天空
     static let venusSpot = CampLook.direction(yaw: 0.6, pitch: 15.5)
@@ -196,7 +198,8 @@ final class CampLook: ObservableObject {
 
     static func direction(yaw: Double, pitch: Double) -> SIMD3<Double> {
         let y = yaw * .pi / 180, p = pitch * .pi / 180
-        return SIMD3(sin(y) * cos(p), cos(y) * cos(p), sin(p))
+        let k: Double = cos(p)
+        return SIMD3<Double>(sin(y) * k, cos(y) * k, sin(p))
     }
     var forward: SIMD3<Double> { Self.direction(yaw: yaw, pitch: pitch) }
     var right: SIMD3<Double> { let y = yaw * .pi / 180; return SIMD3(cos(y), -sin(y), 0) }
@@ -205,8 +208,10 @@ final class CampLook: ObservableObject {
     var tanY: Double { tanX * Double(size.height) / max(1, Double(size.width)) }
 
     func ray(_ p: CGPoint) -> SIMD3<Double> {
-        let x = (Double(p.x) / Double(size.width) * 2 - 1) * tanX, y = (1 - Double(p.y) / Double(size.height) * 2) * tanY
-        return simd_normalize(forward + right * x + up * y)
+        let nx: Double = Double(p.x) / Double(size.width) * 2 - 1, ny: Double = 1 - Double(p.y) / Double(size.height) * 2
+        let r: SIMD3<Double> = right * (nx * tanX), v: SIMD3<Double> = up * (ny * tanY)
+        let d: SIMD3<Double> = forward + r + v
+        return simd_normalize(d)
     }
     func screen(_ d: SIMD3<Double>) -> CGPoint {
         let w = simd_dot(d, forward)
@@ -215,7 +220,8 @@ final class CampLook: ObservableObject {
             // 在背後：放到螢幕外那一側，讓她從那邊飛進來
             return CGPoint(x: x >= 0 ? size.width + 120 : -120, y: size.height * 0.3)
         }
-        return CGPoint(x: (x / w + 1) / 2 * Double(size.width), y: (1 - y / w) / 2 * Double(size.height))
+        let px: Double = (x / w + 1) / 2 * Double(size.width), py: Double = (1 - y / w) / 2 * Double(size.height)
+        return CGPoint(x: px, y: py)
     }
     var venusHome: CGPoint { screen(Self.venusSpot) }
     private func isSky(_ p: CGPoint) -> Bool { ray(p).z > 0.07 }
@@ -251,11 +257,12 @@ final class CampLook: ObservableObject {
             if hypot(p.x - startPoint.x, p.y - startPoint.y) > 9 { touch = .turn; turning = true; lastPoint = p; lastMove = Date() }
         case .turn:
             let k = Self.halfFOV * 2 / Double(size.width) * 1.3
-            let dx = -Double(p.x - lastPoint.x) * k / max(0.35, cos(pitch * .pi / 180))
-            let dy = Double(p.y - lastPoint.y) * k
+            let wide: Double = max(0.35, cos(pitch * .pi / 180))
+            let dx: Double = -Double(p.x - lastPoint.x) * k / wide
+            let dy: Double = Double(p.y - lastPoint.y) * k
             turn(dx, dy)
             let dt = max(0.004, Date().timeIntervalSince(lastMove))
-            let v = SIMD2(dx / dt, dy / dt)
+            let v = SIMD2<Double>(dx / dt, dy / dt)
             speed = speed * 0.6 + v * 0.4
             lastPoint = p; lastMove = Date()
         case .venus:
@@ -284,6 +291,13 @@ final class CampLook: ObservableObject {
         }
     }
 
+    /// 手勢被系統拿走（來電、控制中心、通知）：放開手上的東西
+    func cancelled() {
+        if touch == .venus, (venus.phase == .flying && !venus.released) || venus.phase == .circling { venus.release(); venus.goHome() }
+        if touch == .roast { game.ended(CGPoint(x: 0, y: 1840)) }
+        touch = .none; turning = false; speed = .zero
+    }
+
     private func turn(_ dx: Double, _ dy: Double) {
         yaw += dx
         if yaw > 180 { yaw -= 360 } else if yaw < -180 { yaw += 360 }
@@ -299,6 +313,7 @@ final class CampLook: ObservableObject {
         let nowT = CACurrentMediaTime()
         let dt = firstFrame ? 1.0 / 60.0 : min(0.1, max(0, nowT - last))
         last = nowT; firstFrame = false
+        frameTime = dt
         clock += dt
         fade = min(1, fade + dt / 0.7)
         let now = Date()
@@ -321,8 +336,14 @@ final class CampLook: ObservableObject {
         let w = sky.weather, ease = 1 - exp(-dt / 3)
         rain += (w.rain - rain) * ease; wind += (w.windiness - wind) * ease
         cloud += (w.cloud - cloud) * ease; fog += (w.fog - fog) * ease
-        if rain > 0.05 { wet += (min(1, rain * 1.5) - wet) * (1 - exp(-dt / 20)) } else { wet = max(0, wet - dt / 150) }
-        dripCycle = 3.2 + 9 * (1 - min(1, rain * 1.3)) * (1.4 - 0.6 * wet)
+        if rain > 0.05 {
+            let full: Double = min(1, rain * 1.5)
+            wet += (full - wet) * (1 - exp(-dt / 20))
+        } else {
+            wet = max(0, wet - dt / 150)
+        }
+        let dry: Double = 1 - min(1, rain * 1.3)
+        dripCycle = 3.2 + 9 * dry * (1.4 - 0.6 * wet)
         dripClock += dt / dripCycle
         fuel += (ToyStore.shared.fuel - fuel) * (1 - exp(-dt / 0.8))
 
@@ -339,19 +360,21 @@ final class CampLook: ObservableObject {
         let t = clock
         func v(_ a: SIMD3<Double>, _ w: Double) -> SIMD4<Float> { SIMD4(Float(a.x), Float(a.y), Float(a.z), Float(w)) }
         func f(_ a: Double, _ b: Double, _ c: Double, _ d: Double) -> SIMD4<Float> { SIMD4(Float(a), Float(b), Float(c), Float(d)) }
-        u.right = v(right, tanX); u.up = v(up, tanY); u.fwd = v(forward, t)
+        u.right = v(right, tanX); u.up = v(up, tanY); u.fwd = v(forward, t.truncatingRemainder(dividingBy: 14400))     // 開一整晚數字也不會大到抖動
 
         // 火：柴多就大、下雨縮小、剛加柴會竄高
         let burstAge = Date().timeIntervalSince(game.burstAt)
         let burst = max(0, 1 - burstAge / 1.6)
-        let size = (0.65 + 0.5 * fuel) * (1 - 0.3 * rain) / 0.95
+        let size: Double = (0.65 + 0.5 * fuel) * (1 - 0.3 * rain) / 0.95
         let n = max(1, scene.flicker.count), frame = Int(t * 30) % n
         let flick = scene.flicker.isEmpty ? 1 : Double(scene.flicker[frame])
         // 眼睛適應：轉到暗的那一邊會慢慢亮一點
         let toFire = simd_dot(forward, Self.direction(yaw: 0, pitch: -14))
-        let want = pow(2, 1.35 * (1 - min(1, max(0, (toFire - 0.05) / 0.75))))
-        bright += (want - bright) * 0.06
-        u.fire = f(min(1.6, size * flick * (1 + 0.5 * burst)), size * (1 + 0.35 * burst), 0.6 + 0.42 * size, bright * fade)
+        let facing: Double = min(1, max(0, (toFire - 0.05) / 0.75))
+        let want: Double = pow(2.0, 1.35 * (1 - facing))
+        bright += (want - bright) * (1 - exp(-frameTime * 3))
+        let hot: Double = min(1.6, size * flick * (1 + 0.5 * burst)), tall: Double = size * (1 + 0.35 * burst), wide: Double = 0.6 + 0.42 * size
+        u.fire = f(hot, tall, wide, bright * fade)
         u.air = f(min(1, 0.10 + wind), rain, fog, wet)
         let bolt = sky.weather.thunder ? Self.lightning(t) : 0
         u.sky = f(sky.starAlpha, cloud, bolt, Double(drawable.width) / 1284)
@@ -370,19 +393,25 @@ final class CampLook: ObservableObject {
         let ate = Date().timeIntervalSince(eatAt)
         let down = ate < 0.55 ? smooth(0, 0.55, ate) : 1 - smooth(0.9, 1.7, ate)
         let idle = 1 - reach
-        u.hand = f(70 * idle + 2.5 * sin(t * 0.9) + 60 * down, 95 * idle + 4 * sin(t * 1.3) + 1500 * down, 0.045 * idle + 0.004 * sin(t * 0.7), down > 0.98 ? 0 : 1)
+        let s1: Double = sin(t * 0.9), s2: Double = sin(t * 1.3), s3: Double = sin(t * 0.7)
+        let hx: Double = 70 * idle + 2.5 * s1 + 60 * down
+        let hy: Double = 95 * idle + 4 * s2 + 1500 * down
+        let hr: Double = 0.045 * idle + 0.004 * s3
+        u.hand = f(hx, hy, hr, down > 0.98 ? 0 : 1)
         // 五個階段：生的、微黃、金黃、焦糖、烤焦
         let k = game.roasting ? game.toast : (ate < 0.6 ? eaten : 0)
-        let marks = [0, 0.28, 0.5, 0.8, 1.0]
+        let marks: [Double] = [0, 0.28, 0.5, 0.8, 1.0]
         var s = 0
         while s < 3, k > marks[s + 1] { s += 1 }
         let m = min(1, max(0, (k - marks[s]) / (marks[s + 1] - marks[s])))
         u.mallow = f(Double(s), Double(s + 1), m, Double(frame))
-        u.fx = f(min(99, burstAge), 0.5 * (1 - rain) + 0.4 * burst, min(1, rain * 1.6), dripClock.truncatingRemainder(dividingBy: 4096))
+        let smoke: Double = 0.5 * (1 - rain) + 0.4 * burst, falling: Double = min(1, rain * 1.6)
+        u.fx = f(min(99, burstAge), smoke, falling, dripClock.truncatingRemainder(dividingBy: 4096))
 
         // 金星（她是角色，不照真的位置）
         let p = venus.position(now: Date(), home: venusHome)
-        u.venus = f(Double(p.x) / Double(self.size.width) * 2 - 1, 1 - Double(p.y) / Double(self.size.height) * 2, talk.level, sky.venusWarm)
+        let vx: Double = Double(p.x) / Double(self.size.width) * 2 - 1, vy: Double = 1 - Double(p.y) / Double(self.size.height) * 2
+        u.venus = f(vx, vy, talk.level, sky.venusWarm)
         return u
     }
 
@@ -392,8 +421,11 @@ final class CampLook: ObservableObject {
     /// 方位、仰角 → 場景裡的方向（場景正前方朝西南 220 度，跟原本一樣）
     static func sphere(_ p: Astro.HorizonPos) -> SIMD3<Double> { direction(yaw: p.az - 220, pitch: p.alt) }
     static func linear(_ c: RGB) -> SIMD4<Float> {
-        func l(_ x: Double) -> Float { Float((x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)) * 1.3) }
-        return SIMD4(l(c.r), l(c.g), l(c.b), 0)
+        func l(_ x: Double) -> Float {
+            let y: Double = x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+            return Float(y * 1.3)
+        }
+        return SIMD4<Float>(l(c.r), l(c.g), l(c.b), 0)
     }
     /// 跟原本場景、雷聲（Ambience）同一組時間，閃完 1～4 秒才聽到雷
     static func lightning(_ t: Double) -> Double {
@@ -401,7 +433,8 @@ final class CampLook: ObservableObject {
         guard hash01(k, 51) > 0.35 else { return 0 }
         let x = t - Double(k) * 9 - hash01(k, 52) * 6
         guard x > 0, x < 0.7 else { return 0 }
-        return exp(-x * 9) + 0.7 * exp(-pow((x - 0.18) * 16, 2))
+        let z: Double = (x - 0.18) * 16
+        return exp(-x * 9) + 0.7 * exp(-z * z)
     }
 }
 
@@ -437,7 +470,8 @@ final class CampUIView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) 沒有用到") }
 
     private func start(_ g: CampGPU?) {
-        guard let g, !stopped else { return }
+        guard !stopped else { return }
+        guard let g else { look.broken(); return }
         gpu = g
         metal.device = g.device
         resize()
@@ -447,7 +481,7 @@ final class CampUIView: UIView {
         setRate()
     }
 
-    private var stopped = false
+    private var stopped = false, hot = false
     func stop() {
         stopped = true
         link?.invalidate(); link = nil
@@ -460,7 +494,6 @@ final class CampUIView: UIView {
     private func resize() {
         guard bounds.width > 0 else { return }
         look.size = bounds.size
-        let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         let k = min(traitCollection.displayScale, 3) * (hot ? 0.67 : 0.867)
         let s = CGSize(width: (bounds.width * k).rounded(), height: (bounds.height * k).rounded())
         if metal.drawableSize != s { metal.drawableSize = s; light = nil }
@@ -468,7 +501,8 @@ final class CampUIView: UIView {
 
     /// 轉的時候越順越好；停著看火每秒 30 張就夠，省電也不燙
     private func setRate() {
-        let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        let warm = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        if warm != hot { hot = warm; resize() }        // 變燙、降溫的時候都要重算大小
         let saving = ProcessInfo.processInfo.isLowPowerModeEnabled
         let talk = Talk.shared
         var r: Float = 30
@@ -560,7 +594,7 @@ final class CampUIView: UIView {
         e.endEncoding()
         cmd.present(drawable)
         let sem = inFlight
-        cmd.addCompletedHandler { _ in sem.signal() }
+        cmd.addCompletedHandler { @Sendable _ in sem.signal() }
         cmd.commit()
     }
 }
@@ -587,8 +621,11 @@ struct CampNightView: View {
     @StateObject private var look: CampLook
     @Environment(\.scenePhase) private var scenePhase
     @State private var down = false
+    @GestureState private var pressing = false
+    private let broken: () -> Void
 
-    init(game: OutdoorGame, venus: VenusCall) {
+    init(game: OutdoorGame, venus: VenusCall, broken: @escaping () -> Void = {}) {
+        self.broken = broken
         _look = StateObject(wrappedValue: CampLook(game: game, venus: venus))
     }
 
@@ -597,6 +634,7 @@ struct CampNightView: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($pressing) { _, s, _ in s = true }
                     .onChanged { g in
                         if !down { down = true; look.began(g.startLocation, talk: talk) }
                         look.moved(g.location)
@@ -606,10 +644,17 @@ struct CampNightView: View {
                         look.ended(g.location, talk: talk)
                     }
             )
+            .onChange(of: pressing) { _, p in
+                // 沒有放開就不見了＝被系統拿走
+                if !p, down { down = false; look.cancelled() }
+            }
             .overlay(alignment: .topLeading) { bubble }
             .ignoresSafeArea()
             .onChange(of: scenePhase, initial: true) { _, p in look.paused = p != .active }
-            .onAppear { look.game.hint = "拖著畫面轉頭看；點火堆加柴；按住地上烤棉花糖" }
+            .onAppear {
+                look.broken = broken
+                look.game.hint = "拖著畫面轉頭看；點火堆加柴；按住地上烤棉花糖"
+            }
             .task {
                 while !Task.isCancelled {
                     tick()
